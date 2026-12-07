@@ -56,7 +56,7 @@ Si le module attend des objets plutôt que des adresses simples, utiliser le mod
 
 ### Module 3 – Notion > Make an API Call
 
-Placer un **filtre** avant ce module : `1.isTest` égal à `false`.
+Placer un **filtre** avant ce module : `1.isTest` égal à `false` **et** `1.emailSlot` différent de `Personnalisé` (les mails libres ne changent aucun statut).
 
 - URL : `/v1/pages/{{1.ticketId}}`
 - Method : `PATCH`
@@ -70,7 +70,7 @@ Placer un **filtre** avant ce module : `1.isTest` égal à `false`.
 Si les colonnes `Email 1/2/3` sont de type *Statut*, remplacer `select` par `status`.
 
 ### Error handler (sur le module 2)
-Clic droit sur le module 2 > Add error handler. Ajouter le même appel Notion (avec le même filtre `isTest`) et le corps ci-dessous, puis terminer par la directive **Ignore**.
+Clic droit sur le module 2 > Add error handler. Ajouter le même appel Notion (avec le même filtre) et le corps ci-dessous, puis terminer par la directive **Ignore**.
 
 ```json
 {"properties":{"{{1.emailSlot}}":{"select":{"name":"Erreur d'envoi"}}}}
@@ -88,10 +88,11 @@ Enfin, activer le scénario en exécution **immédiate**.
 | `fetchReferenceData` | – |
 | `fetchTicket` | `ticketId` |
 | `updateTicket` | `ticketId`, `fields` |
-| `sendEmail` | `ticketId`, `emailSlot`, `fields`, `impact`, `to`, `cc`, `subject`, `htmlBody`, `isTest`, `forceResend` |
+| `sendEmail` | `ticketId`, `emailSlot` (`Email 1/2/3` ou `Personnalisé`), `variant`, `fields`, `impact`, `to`, `cc`, `subject`, `htmlBody`, `isTest`, `forceResend` |
 | `createPanne` | `panne` |
 | `createContact` | `fields` |
 | `updateContact` | `contactId`, `fields` |
+| `archiveContact` | `contactId` |
 
 Réponse : `{ok:true,data}` ou `{ok:false,code,error}`. Le `401` est dans le champ `code`, car Apps Script répond toujours en HTTP 200.
 
@@ -104,3 +105,15 @@ link("✉️ Préparer le mail", "https://<org>.github.io/<repo>/?ticketId=" + i
 ```
 
 Remplacer `<org>` et `<repo>` par les vôtres.
+
+## 6. Base Pannes : colonnes lues
+
+`Panne` (famille), `Impacts`, `Objet Email 1/2`, `Corps Email 1/2`, `Actions`, `Sites concernés`, plus la colonne **titre** (nom de la panne).
+`Sites concernés` est facultatif : s'il est rempli, la panne remonte en tête de liste, avec l'étiquette « Ce site », quand le ticket concerne une de ces machines. Vide = panne valable partout.
+
+## 7. Autres réglages
+
+- ID du ticket : lien Notion, identifiant (`42d37d20-…`) ou ID court (`GEN-6550`).
+- Signature : le champ **Personne** du ticket fournit le prénom (une seule personne, la première). Vide = signature maintenance classique.
+- Logo de la signature : celui de votre signature Gmail par défaut. Pour un lien durable, déposez l'image dans le dépôt et mettez son URL complète dans `signatureLogo` (`config.js`).
+- Annuaire > Ménage : « Conserver » masque un contact inactif 12 mois sur l'appareil utilisé ; « Archiver » l'envoie dans la corbeille Notion.

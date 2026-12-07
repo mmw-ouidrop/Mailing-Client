@@ -72,6 +72,11 @@
     });
   }
 
+  /** Icône du sprite défini dans index.html. */
+  function icon(name, extra) {
+    return '<svg class="ic' + (extra ? ' ' + extra : '') + '" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
+  }
+
   function toast(message, type) {
     var el = document.createElement('div');
     el.className = 'toast' + (type ? ' toast-' + type : '');
@@ -228,7 +233,7 @@
   function renderDesync(changed) {
     $('#desync-banner').hidden = !changed.length;
     if (changed.length) {
-      $('#desync-text').textContent = '⚠️ Désynchronisation détectée : des données ont été modifiées dans Notion (' +
+      $('#desync-text').textContent = 'Désynchronisation détectée : des données ont été modifiées dans Notion (' +
         changed.map(function (n) { return BASES[n].label; }).join(' / ') + ').';
       setSync('stale', 'Mise à jour disponible');
     } else {
@@ -287,6 +292,15 @@
     toast('Données mises à jour.', 'success');
   }
 
+  /** Retire un élément (archivage) de la mémoire et du cache. */
+  function remove(name, id) {
+    revision++;
+    var without = function (list) { return list.filter(function (x) { return !sameId(x.id, id); }); };
+    saveBase(name, without(state.ref[name]));
+    if (pending) pending.data[name] = without(pending.data[name]);
+    emit('reference:updated');
+  }
+
   /** Après une création ou modification réussie : met à jour mémoire et cache. */
   function upsert(name, item) {
     revision++;
@@ -328,7 +342,7 @@
       var color = s === 'Envoyé' ? ' badge-green' : s === 'Erreur d\'envoi' ? ' badge-red' : '';
       return '<span class="badge' + color + '">' + esc(slot) + ' : ' + esc(s || '—') + '</span>';
     }).join(' ');
-    $('#ticket-summary').innerHTML = '<strong>Ticket ' + esc(t.number || '(sans ID)') + '</strong> · ' +
+    $('#ticket-summary').innerHTML = '<strong>Ticket ' + esc(t.shortId || t.number || '(sans ID)') + '</strong> · ' +
       esc(machineName(t.siteId) || (t.siteId ? 'Site absent du cache' : 'Aucun site')) + ' · ' + badges;
   }
 
@@ -352,7 +366,7 @@
       if (seq !== ticketSeq) return;
       requestedTicket = ticket.id;
       setUrlTicket(ticket.id);
-      $('#ticket-input').value = ticket.id;
+      $('#ticket-input').value = ticket.shortId || ticket.id;
       setTicket(ticket);
       emit('ticket:loaded', ticket);
     } catch (err) {
@@ -413,7 +427,7 @@
   window.App = {
     $: $, $$: $$, esc: esc, toast: toast, sameId: sameId, machineName: machineName,
     state: state, on: on, emit: emit, api: api,
-    upsert: upsert, syncReference: syncReference, loadTicket: loadTicket, setTicket: setTicket
+    upsert: upsert, remove: remove, icon: icon, syncReference: syncReference, loadTicket: loadTicket, setTicket: setTicket
   };
 
   // Les scripts "defer" des onglets s'enregistrent avant DOMContentLoaded.

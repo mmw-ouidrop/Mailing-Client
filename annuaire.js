@@ -77,7 +77,7 @@
   function row(c) {
     var email = c.email
       ? '<a href="mailto:' + esc(c.email) + '">' + esc(c.email) + '</a>'
-      : '<button type="button" class="pill badge-orange" data-edit="' + esc(c.id) + '" data-focus="email">⚠️ Pas d\'email</button>';
+      : '<button type="button" class="pill badge-orange" data-edit="' + esc(c.id) + '" data-focus="email">' + App.icon('alert') + ' Pas d\'email</button>';
     var phone = c.telephone
       ? '<a href="tel:' + esc(c.telephone.replace(/[^\d+]/g, '')) + '">' + esc(c.telephone) + '</a>' : '';
     var show = function (v) { return v === null || v === undefined || v === '' ? '—' : esc(v); };
@@ -87,7 +87,7 @@
       '<td>' + badges(c.skills) + '</td>' +
       '<td>' + show(c.niveau) + ' / ' + show(c.confiance) + '</td>' +
       '<td>' + toggle(c, 'email1') + '</td><td>' + toggle(c, 'email2') + '</td><td>' + toggle(c, 'ccInterne') + '</td>' +
-      '<td><button type="button" class="btn btn-sm" data-edit="' + esc(c.id) + '">✏️ Modifier</button></td></tr>';
+      '<td><button type="button" class="btn btn-sm" data-edit="' + esc(c.id) + '">' + App.icon('pencil') + ' Modifier</button></td></tr>';
   }
 
   function renderFilters() {
@@ -321,6 +321,9 @@
     });
     $('#contact-form').addEventListener('submit', saveContact);
   }
+
+  // Réutilisé par l'onglet Ménage.
+  App.openContact = openContact;
 
   App.on('ready', bind);
   App.on('reference:updated', render);

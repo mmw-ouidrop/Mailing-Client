@@ -5,16 +5,18 @@
   'use strict';
 
   var App = window.App;
-  var $ = App.$, $$ = App.$$, esc = App.esc, state = App.state;
+  var $ = App.$, $$ = App.$$, esc = App.esc, icon = App.icon, state = App.state;
 
-  var SLOTS = ['Email 1', 'Email 2', 'Email 3'];
+  var CUSTOM = 'Personnalisé';
+  var SLOTS = ['Email 1', 'Email 2', 'Email 3', CUSTOM];
   var IMPACTS = ['Station bloquée', 'Côté bloqué', 'Température Fresh', 'Température Freeze'];
   var FIELD_KEYS = ['site', 'stationBloquee', 'coteBloque', 'cote', 'heureReprise', 'duree', 'clientsImpactes'];
   var EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+  var DEFAULT_LOGO = 'https://ci3.googleusercontent.com/mail-sig/AIorK4xRYKc6pCOixdNUEQ1Gx8ZY09jNq4ytLiAhgjOpEbEhT53qNFJH5S79iwok8Ely60MXYgiHv9cd0C5v';
 
   var draft = null;     // saisie en cours pour le ticket affiché
   var busy = false;     // sauvegarde ou envoi en cours
-  var editing = false;  // mode retouche
+  var editing = false;  // mode retouche (toujours actif pour un mail libre)
   var observer = null;
   var renderTimer = null;
   var filter = { search: '', famille: '' };
@@ -29,6 +31,9 @@
   function unique(list) {
     return list.filter(function (v, i) { return v && list.indexOf(v) === i; });
   }
+
+  function isCustom() { return !!draft && draft.slot === CUSTOM; }
+  function editMode() { return editing || isCustom(); }
 
   function fieldsFromTicket(t) {
     return {
@@ -58,7 +63,7 @@
   function isDirty() { return Object.keys(changedFields()).length > 0; }
 
   function panne() {
-    if (!draft) return null;
+    if (!draft || isCustom()) return null;
     return state.ref.pannes.filter(function (p) { return p.id === draft.panneId; })[0] || null;
   }
 
@@ -75,15 +80,25 @@
 
   function isTest() { return isTestSite() || draft.testManual; }
 
+  function validDuration(value) { return ['', 'non defini', 'o'].indexOf(norm(value)) === -1; }
+
+  function textOf(html) {
+    var box = document.createElement('div');
+    box.innerHTML = html;
+    return box.textContent;
+  }
+
   /* ===================== DESTINATAIRES ===================== */
 
   function autoRecipients(kind) {
+    var anyFlag = isCustom();
     var flag = draft.slot === 'Email 2' ? 'email2' : 'email1';
     if (draft.slot === 'Email 3' && state.ref.annuaire.some(function (c) { return c.hasEmail3; })) flag = 'email3';
     return unique(state.ref.annuaire.filter(function (c) {
       if (!EMAIL_RE.test(c.email || '')) return false;
       if (kind === 'cc') return c.ccInterne;
-      return c[flag] && c.droppers.some(function (id) { return App.sameId(id, draft.fields.site); });
+      var wanted = anyFlag ? (c.email1 || c.email2) : c[flag];
+      return wanted && c.droppers.some(function (id) { return App.sameId(id, draft.fields.site); });
     }).map(function (c) { return c.email.toLowerCase(); }));
   }
 
@@ -129,7 +144,7 @@
 
   var FONT = 'font-family:Arial,Helvetica,sans-serif;';
   var TEXT = FONT + 'font-size:15px;line-height:1.6;color:#20294E;';
-  var PHONE = '<a href="tel:0970702223" style="color:#20294E;font-weight:bold;">09 70 70 22 23</a>';
+  var PHONE = '<a href="tel:+33970702223" style="color:#20294E;font-weight:bold;">09 70 70 22 23</a>';
 
   function p(html, extra) {
     return '<p style="margin:0 0 16px;' + TEXT + (extra || '') + '">' + html + '</p>';
@@ -155,14 +170,13 @@
     };
   }
 
-  /** Construit le texte standard OUIDROP du cas courant. */
+  /** Construit le texte standard OUIDROP du cas courant (sans signature). */
   function standard(v) {
     var slot = draft.slot, zone = tempZone();
     var station = draft.fields.stationBloquee === 'OUI';
     var side = draft.fields.coteBloque === 'OUI';
     var site = strong(v.site || '[Site]');
     var greeting = p('Bonjour,');
-    var sign = p('Cordialement,<br>L’équipe OUIDROP', 'margin-bottom:0;');
     var impacted = function (background, border) {
       return v.clients ? box('Pour information, les clients avec les numéros de commande suivants ont été impactés : ' +
         strong(v.clients), background, border) : '';
@@ -191,8 +205,7 @@
           p('Au-delà de ces seuils, la chaîne du froid n’est plus conforme et la qualité des produits stockés dans la zone concernée ne peut plus être garantie.') +
           p('Nous vous remercions de nous indiquer par retour de mail votre position : maintien ou coupure de l’accès à la zone concernée.') +
           box('⏱ Sans retour de votre part dans un délai de 30 minutes à compter de l’envoi de ce message, nous serons contraints de couper l’accès à la zone concernée jusqu’au rétablissement de températures conformes.',
-            '#20294E', '#EC7C7C', 'color:#ffffff;font-weight:bold;') +
-          p('Pour toute question, vous pouvez nous joindre au ' + PHONE + '.');
+            '#20294E', '#EC7C7C', 'color:#ffffff;font-weight:bold;');
       } else if (slot === 'Email 2') {
         r.subject = 'Incident T° Blocage ' + zone.toUpperCase() + ' - ' + name;
         r.banner = 'Blocage préventif — ' + zoneName;
@@ -229,6 +242,18 @@
         p('Les utilisateurs présents sur place ont été invités à revenir ultérieurement. Nos équipes sont mobilisées et une intervention est en cours afin de rétablir le service dans les meilleurs délais.') +
         p(v.heure ? 'Nous avons communiqué une reprise à ' + strong(v.heure) + ' sur les bornes. Nous vous tiendrons informés de l’évolution de la situation.'
           : 'Nous revenons vers vous dans les plus brefs délais pour vous indiquer une heure de reprise.');
+    } else if (slot === 'Email 2' && draft.variant === 'ralenti') {
+      r.subject = 'Incident sur le ' + name + ' - Service ralenti' + idPart;
+      r.banner = 'Service ralenti';
+      r.color = '#E67E22';
+      body = greeting +
+        p('Le service est partiellement rétabli sur le ' + site + ' et reste ralenti.') +
+        p('Seule la borne de ' + strong(v.cote || '[Côté]') + ' est encore indisponible. Le chargement et les retraits peuvent être réalisés normalement sur l’autre côté de la borne.') +
+        (validDuration(v.duree) ? p('La durée de l’interruption de la station a été de ' + strong(v.duree) + '.') : '') +
+        p(v.heure ? 'Nous avons communiqué une reprise à ' + strong(v.heure) + ' sur la borne concernée.'
+          : 'Nos équipes restent mobilisées afin de rétablir le service dans les meilleurs délais. Nous revenons vers vous pour vous indiquer une heure de reprise.') +
+        impacted('#fff1e2', '#E67E22') +
+        p('Nous vous tiendrons informés de l’évolution de la situation.');
     } else if (slot === 'Email 2') {
       r.subject = 'Incident sur le ' + name + ' - Service rétabli' + idPart;
       r.banner = 'Service rétabli';
@@ -250,7 +275,7 @@
         impacted('#f2f4f6', '#20294E') +
         p('Nous restons à votre disposition pour tout complément.');
     }
-    r.body = body + sign;
+    r.body = body;
     return r;
   }
 
@@ -288,6 +313,47 @@
     }).replace(/\s*\|\s*ID\s*:\s*$/i, '').trim();
   }
 
+  /** Prénom = premier mot du nom (une seule personne dans la signature). */
+  function firstName(full) {
+    var m = String(full || '').trim().match(/^\S+/);
+    return m ? m[0] : '';
+  }
+
+  /** Formule de politesse et signature : classique, ou avec le prénom de la personne. */
+  function signature() {
+    var color = '#20294E', font = 'font-family:Arial,sans-serif;';
+    var name = firstName(draft.person);
+    var logo = (window.OUIDROP_CONFIG || {}).signatureLogo || DEFAULT_LOGO;
+    var line1 = 'margin:1px;line-height:17px;font-weight:700;color:' + color + ';';
+    var picto = function (kind) {
+      return '<img src="https://signaturehound.com/api/v1/png/' + kind + '/default/0D2E5B.png" alt="" width="17" height="17" style="display:block;border:0;max-width:17px;">';
+    };
+    var row = function (kind, inner) {
+      return '<tr><td valign="middle" style="padding:1px 5px 1px 0;vertical-align:middle;">' + picto(kind) + '</td>' +
+        '<td valign="middle" style="padding:1px 0;vertical-align:middle;line-height:17px;' + font + 'font-size:13px;color:' + color + ';">' + inner + '</td></tr>';
+    };
+    var link = function (href, label, bold) {
+      return '<a href="' + href + '" style="' + font + 'font-size:13px;color:' + color + ';' + (bold ? 'font-weight:700;' : '') + '">' + label + '</a>';
+    };
+    var card =
+      '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>' +
+      '<td align="center" valign="top" style="padding:0 16px 0 0;vertical-align:top;">' +
+        '<img src="' + esc(logo) + '" alt="OUIDROP" width="96" height="46" style="display:block;border:0;"></td>' +
+      '<td valign="top" style="vertical-align:top;"><table role="presentation" cellpadding="0" cellspacing="0" border="0">' +
+        '<tr><td style="padding:0 1px 9px 0;border-bottom:2px solid ' + color + ';' + font + 'font-size:13px;line-height:17px;">' +
+          (name ? '<p style="' + line1 + '">' + esc(name) + '</p>' : '') +
+          '<p style="' + line1 + '">Support Technique Ouidrop</p></td></tr>' +
+        '<tr><td style="padding:9px 1px 0 0;"><table role="presentation" cellpadding="0" cellspacing="0" border="0">' +
+          row('email', link('mailto:maintenance@ouidrop.fr', 'maintenance@ouidrop.fr')) +
+          row('phone', link('tel:+33970702223', '09 70 70 22 23')) +
+          row('map', '<span style="' + font + 'font-size:13px;color:' + color + ';">12 rue Robert Mathieu, 33075 Bruges</span>') +
+          row('website', link('http://www.ouidrop.fr/', 'ouidrop.fr', true)) +
+        '</table></td></tr></table></td></tr></table>';
+    return p('Nous restons disponibles et joignables au ' + PHONE + '.') +
+      p('Cordialement,', 'margin-bottom:12px;') + card +
+      '<p style="margin:14px 0 0;max-width:536px;' + font + 'font-size:10px;line-height:13px;color:#888888;">The content of this email is confidential and intended for the recipient specified in message only. It is strictly forbidden to share any part of this message with any third party, without a written consent of the sender. If you received this message by mistake, please reply to this message and follow with its deletion, so that we can ensure such a mistake does not occur in the future.</p>';
+  }
+
   function wrap(subject, color, banner, body) {
     return '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width, initial-scale=1"><title>' + esc(subject) + '</title>' +
@@ -299,25 +365,29 @@
       '<table role="presentation" class="od-card" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:100%;background-color:#ffffff;border-radius:6px;box-shadow:0 2px 8px rgba(32,41,78,0.12);">' +
       '<tr><td class="od-pad" bgcolor="' + color + '" style="background-color:' + color + ';border-radius:6px 6px 0 0;padding:16px 32px;' + FONT +
       'font-size:16px;font-weight:bold;text-transform:uppercase;color:#ffffff;text-align:center;">' + esc(banner) + '</td></tr>' +
-      '<tr><td id="od-body" class="od-pad" style="padding:28px 32px;' + TEXT + '">' + body + '</td></tr>' +
-      '<tr><td class="od-pad" style="padding:16px 32px 22px;border-top:1px solid #e5e8ee;' + FONT +
-      'font-size:13px;line-height:1.6;color:#20294E;text-align:center;"><strong>OUIDROP</strong><br>Contact : ' + PHONE + '</td></tr>' +
+      '<tr><td id="od-body" class="od-pad" style="padding:28px 32px 4px;' + TEXT + '">' + body + '</td></tr>' +
+      '<tr><td id="od-signature" class="od-pad" style="padding:0 32px 28px;' + TEXT + '">' + signature() + '</td></tr>' +
       '</table></td></tr></table></body></html>';
   }
 
   /** E-mail complet à partir de la saisie (retouches comprises). */
   function buildEmail() {
     var v = values();
-    var r = standard(v);
     var notes = { unknown: [], hidden: [], custom: false };
-    var model = panne();
-    var n = draft.slot === 'Email 1' ? '1' : draft.slot === 'Email 2' ? '2' : '';
-    if (model && n) {
-      if (model['objet' + n].trim()) r.subject = customSubject(model['objet' + n], v, notes);
-      if (model['corps' + n].trim()) {
-        r.body = customBody(model['corps' + n], v, notes);
-        notes.custom = true;
-        notes.clientsMissing = !!v.clients && !/\{\{\s*clients impact/i.test(model['corps' + n]);
+    var r;
+    if (isCustom()) {
+      r = { color: draft.banner.color, banner: draft.banner.text || 'Information', subject: '', body: p('Bonjour,') + p('<br>') };
+    } else {
+      r = standard(v);
+      var model = panne();
+      var n = draft.slot === 'Email 1' ? '1' : draft.slot === 'Email 2' && draft.variant !== 'ralenti' ? '2' : '';
+      if (model && n) {
+        if (model['objet' + n].trim()) r.subject = customSubject(model['objet' + n], v, notes);
+        if (model['corps' + n].trim()) {
+          r.body = customBody(model['corps' + n], v, notes);
+          notes.custom = true;
+          notes.clientsMissing = !!v.clients && !/\{\{\s*clients impact/i.test(model['corps' + n]);
+        }
       }
     }
     var subject = draft.subject !== null ? draft.subject : r.subject;
@@ -347,9 +417,9 @@
     if (!cell) return;
     sizeFrame();
     stopObserving();
-    if (!editing) return;
+    if (!editMode()) return;
     cell.contentEditable = 'true';
-    cell.style.outline = '2px dashed #2f6fed';
+    cell.style.outline = '2px dashed #3B82F6';
     var context = draft;
     observer = new MutationObserver(function () {
       if (context !== draft) return;
@@ -357,6 +427,7 @@
       draft.body = cell.innerHTML;
       sizeFrame();
       if (first) renderValidation();
+      else renderValidationSoon();
     });
     observer.observe(cell, { childList: true, subtree: true, characterData: true });
     // Collage en texte brut pour ne pas importer de mise en forme étrangère.
@@ -367,13 +438,18 @@
     cell.addEventListener('drop', function (e) { e.preventDefault(); });
   }
 
+  var validationTimer = null;
+  function renderValidationSoon() {
+    clearTimeout(validationTimer);
+    validationTimer = setTimeout(renderValidation, 250);
+  }
+
   function renderPreview() {
     stopObserving();
     clearTimeout(renderTimer);
     renderTimer = setTimeout(function () {
       if (!draft) return;
-      var mail = buildEmail();
-      $('#preview-frame').srcdoc = mail.html;
+      $('#preview-frame').srcdoc = buildEmail().html;
     }, 120);
     var subject = $('#subject');
     if (document.activeElement !== subject) subject.value = buildEmail().subject;
@@ -402,7 +478,7 @@
 
   function renderForm() {
     var t = state.ticket, f = draft.fields, options = t.options || {};
-    $('#f-number').textContent = t.number ? 'ID ' + t.number : '';
+    $('#f-number').textContent = t.shortId || (t.number ? 'ID ' + t.number : '');
 
     var machines = state.ref.machines.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'fr'); });
     var match = machines.filter(function (m) { return App.sameId(m.id, f.site); })[0];
@@ -423,28 +499,74 @@
     fillSelect($('#f-duree'), unique((options.duree || []).concat(f.duree)).map(function (d) {
       return { value: d, label: d };
     }), f.duree);
+  }
 
-    $('#f-codes').innerHTML = (t.codesErreur || []).map(function (c) {
-      return '<span class="badge">' + esc(c) + '</span>';
-    }).join('') || '<span class="muted">Aucun</span>';
+  function renderFault() {
+    var t = state.ticket, codes = t.codesErreur || [], where = t.emplacements || [], what = t.descriptions || [];
+    var out = $('#fault-info');
+    if (!codes.length && !where.length && !what.length) {
+      out.innerHTML = '<p class="muted">Aucun code erreur renseigné sur ce ticket.</p>';
+      return;
+    }
+    var aligned = codes.length && [where, what].every(function (l) { return !l.length || l.length === codes.length; });
+    if (aligned) {
+      out.innerHTML = codes.map(function (c, i) {
+        return '<div class="fault"><div class="fault-code">' + esc(c) + '</div>' +
+          '<div class="fault-loc">' + (where[i] ? icon('pin') + esc(where[i]) : '') + '</div>' +
+          '<div class="fault-desc">' + esc(what[i] || '') + '</div></div>';
+      }).join('');
+      return;
+    }
+    var list = function (items) {
+      return '<ul class="fault-list">' + items.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+    };
+    out.innerHTML = (codes.length ? '<div class="pills">' + codes.map(function (c) { return '<span class="fault-code">' + esc(c) + '</span>'; }).join('') + '</div>' : '') +
+      (where.length ? '<div class="fault-loc">' + icon('pin') + 'Emplacement</div>' + list(where) : '') +
+      (what.length ? '<div class="fault-loc">Description</div>' + list(what) : '');
+  }
+
+  function renderSignature() {
+    var people = state.ticket.personnes || [];
+    $('#dl-people').innerHTML = people.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
+    if (document.activeElement !== $('#f-person')) $('#f-person').value = draft.person;
+    var name = firstName(draft.person);
+    $('#person-hint').textContent = name ? 'Signé « ' + name + ' », Support Technique Ouidrop.' :
+      'Signature maintenance classique (Support Technique Ouidrop).';
   }
 
   function renderSlot() {
     $$('#slot-selector button').forEach(function (b) { b.classList.toggle('active', b.dataset.slot === draft.slot); });
+    $('#variant-box').hidden = draft.slot !== 'Email 2' || !!tempZone();
+    $$('#variant-selector button').forEach(function (b) { b.classList.toggle('active', b.dataset.variant === draft.variant); });
+    $('#card-panne').hidden = isCustom();
+    $('#custom-panel').hidden = !isCustom();
+    if (isCustom()) {
+      if (document.activeElement !== $('#custom-banner')) $('#custom-banner').value = draft.banner.text;
+      $('#custom-color').value = draft.banner.color;
+    }
+
     var status = state.ticket.statuses[draft.slot];
-    var html = '<div class="muted">Statut Notion : <span class="badge">' + esc(status || '—') + '</span></div>';
-    if (status === 'Envoyé') {
-      html += '<div class="alert alert-orange"><strong>⚠️ Cet e-mail est déjà marqué comme Envoyé sur Notion</strong></div>';
-    } else if (status === 'Erreur d\'envoi') {
-      html += '<div class="alert alert-red"><span class="badge badge-red">Erreur d\'envoi</span> Vérifiez les destinataires puis réessayez.</div>';
-    } else if (draft.transmitted[draft.slot]) {
-      html += '<div class="alert alert-blue">Transmis à Make, en attente de confirmation dans Notion.</div>';
+    var html;
+    if (isCustom()) {
+      html = '<div class="alert alert-blue">' + icon('info') + '<span>Mail libre : les statuts Email 1, 2 et 3 du ticket ne sont pas modifiés.</span></div>';
+    } else {
+      html = '<div class="muted">Statut Notion : <span class="badge">' + esc(status || '—') + '</span></div>';
+      if (status === 'Envoyé') {
+        html += '<div class="alert alert-orange">' + icon('alert') + '<strong>Cet e-mail est déjà marqué comme Envoyé sur Notion</strong></div>';
+      } else if (status === 'Erreur d\'envoi') {
+        html += '<div class="alert alert-red">' + icon('alert') + '<span><span class="badge badge-red">Erreur d\'envoi</span> Vérifiez les destinataires puis réessayez.</span></div>';
+      } else if (draft.transmitted[draft.slot]) {
+        html += '<div class="alert alert-blue">' + icon('info') + '<span>Transmis à Make, en attente de confirmation dans Notion.</span></div>';
+      }
     }
     $('#slot-alert').innerHTML = html;
   }
 
   function renderPannes() {
-    var pannes = state.ref.pannes.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'fr'); });
+    var pannes = state.ref.pannes.slice();
+    var site = draft ? draft.fields.site : '';
+    var here = function (x) { return !!site && x.sites.some(function (id) { return App.sameId(id, site); }); };
+    pannes.sort(function (a, b) { return (here(b) - here(a)) || a.name.localeCompare(b.name, 'fr'); });
     var families = unique(pannes.map(function (x) { return x.famille; })).sort();
     if (families.indexOf(filter.famille) === -1) filter.famille = '';
     $('#panne-familles').innerHTML = [''].concat(families).map(function (f) {
@@ -456,16 +578,15 @@
       return (!filter.famille || x.famille === filter.famille) && (!query || norm(x.name + ' ' + x.famille).indexOf(query) !== -1);
     });
     $('#panne-list').innerHTML = list.map(function (x) {
-      var here = draft && x.sites.some(function (id) { return App.sameId(id, draft.fields.site); });
       return '<button type="button" class="panne-item' + (draft && x.id === draft.panneId ? ' active' : '') + '" data-id="' + esc(x.id) + '">' +
-        '<span>' + esc(x.name) + (here ? ' <span class="badge badge-orange">Ce site</span>' : '') + '</span>' +
+        '<span>' + esc(x.name) + (here(x) ? ' <span class="badge badge-orange">Ce site</span>' : '') + '</span>' +
         '<span class="muted">' + esc(x.famille) + '</span></button>';
     }).join('') || '<p class="muted">Aucune panne trouvée.</p>';
 
     var selected = panne();
     var note = $('#panne-consigne');
     note.hidden = !(selected && selected.consignes.trim());
-    note.textContent = note.hidden ? '' : '💡 Consigne interne : ' + selected.consignes;
+    note.innerHTML = note.hidden ? '' : icon('bulb') + '<span><strong>Consigne interne :</strong> ' + esc(selected.consignes) + '</span>';
   }
 
   function renderRecipients() {
@@ -477,7 +598,7 @@
 
     var tags = function (kind, emails) {
       return emails.map(function (e) {
-        return '<span class="pill">' + esc(e) + (test ? '' : ' <button type="button" data-kind="' + kind + '" data-remove="' + esc(e) + '" aria-label="Retirer ' + esc(e) + '">✕</button>') + '</span>';
+        return '<span class="pill">' + esc(e) + (test ? '' : ' <button type="button" data-kind="' + kind + '" data-remove="' + esc(e) + '" aria-label="Retirer ' + esc(e) + '">' + icon('x') + '</button>') + '</span>';
       }).join('') || '<span class="muted">Aucun destinataire</span>';
     };
     var effective = test ? { to: [state.config.testEmail], cc: [state.config.testEmail] } : list;
@@ -486,8 +607,8 @@
     $('#to-input').disabled = $('#cc-input').disabled = test;
 
     $('#test-banner').hidden = !test;
-    $('#test-banner').textContent = test ? '🧪 MODE TEST' + (auto ? ' (machine de test)' : '') +
-      ' : le mail part uniquement vers ' + state.config.testEmail + '. Le statut Notion de l’e-mail ne change pas.' : '';
+    $('#test-banner').innerHTML = test ? icon('flask') + '<span><strong>MODE TEST' + (auto ? ' (machine de test)' : '') +
+      '</strong> : le mail part uniquement vers ' + esc(state.config.testEmail) + '. Le statut Notion de l’e-mail ne change pas.</span>' : '';
     $('#prod-recipients').hidden = !test;
     $('#prod-recipients').textContent = test ? 'En production — À : ' + (list.to.join(', ') || 'personne') +
       ' | CC : ' + (list.cc.join(', ') || 'personne') : '';
@@ -497,7 +618,9 @@
     var f = draft.fields, errors = [];
     if (!f.site) errors.push('Site à renseigner');
     else if (!App.machineName(f.site)) errors.push('Site absent du cache : actualisez les données');
-    if (!tempZone()) {
+    if (isCustom()) {
+      if (draft.body === null || !textOf(draft.body).trim()) errors.push('Rédigez le message dans l’aperçu');
+    } else if (!tempZone()) {
       var yn = ['OUI', 'NON'];
       if (yn.indexOf(f.stationBloquee) === -1) errors.push('Station bloquée à renseigner');
       if (yn.indexOf(f.coteBloque) === -1) errors.push('Côté bloqué à renseigner');
@@ -505,7 +628,9 @@
         errors.push('Station bloquée et Côté bloqué ne peuvent pas avoir la même valeur');
       }
       if (f.coteBloque === 'OUI' && !f.cote.length) errors.push('Côté obligatoire');
-      if (draft.slot === 'Email 2' && ['', 'non defini', 'o'].indexOf(norm(f.duree)) !== -1) {
+      if (draft.slot === 'Email 2' && draft.variant === 'ralenti') {
+        if (f.coteBloque !== 'OUI') errors.push('Service ralenti : Côté bloqué doit être OUI');
+      } else if (draft.slot === 'Email 2' && !validDuration(f.duree)) {
         errors.push('Temps ralentissement/interruption obligatoire');
       }
     }
@@ -528,24 +653,28 @@
     $('#validation-list').innerHTML = errors.map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('');
 
     var warnings = [];
-    if (draft.body !== null) warnings.push('Texte retouché : les changements du formulaire ne sont plus répercutés dans le corps (« Réinitialiser le modèle » pour revenir au texte automatique).');
+    if (draft.body !== null && !isCustom()) warnings.push('Texte retouché : les changements du formulaire ne sont plus répercutés dans le corps (« Réinitialiser le modèle » pour revenir au texte automatique).');
     else if (mail.notes.custom) {
       if (mail.notes.hidden.length) warnings.push('Lignes du modèle masquées (valeur vide : ' + unique(mail.notes.hidden).join(', ') + ').');
       if (mail.notes.clientsMissing) warnings.push('Le modèle de cette panne ne mentionne pas les clients impactés.');
     }
-    $('#send-warnings').innerHTML = warnings.map(function (w) { return '<div class="alert alert-orange">' + esc(w) + '</div>'; }).join('');
+    $('#send-warnings').innerHTML = warnings.map(function (w) { return '<div class="alert alert-orange">' + icon('alert') + '<span>' + esc(w) + '</span></div>'; }).join('');
 
     $('#btn-send').disabled = busy || errors.length > 0;
     $('#btn-save').disabled = busy || !isDirty();
-    $('#btn-send').textContent = busy ? 'Patientez…' : isTest() ? '🧪 Envoyer le mail de test' : '🚀 Envoyer le mail';
-    $('#btn-edit').setAttribute('aria-pressed', editing);
+    $('#btn-send').innerHTML = busy ? 'Patientez…' : isTest() ? icon('flask') + ' Envoyer le mail de test' : icon('send') + ' Envoyer le mail';
+    $('#btn-edit').setAttribute('aria-pressed', editMode());
+    $('#btn-edit').disabled = isCustom();
+    $('#btn-copy').disabled = !draft;
   }
 
   function renderAll() {
     if (!draft || !state.ticket) { renderPannes(); return; }
     renderSlot();
+    renderFault();
     renderPannes();
     renderForm();
+    renderSignature();
     renderRecipients();
     renderPreview();
     renderValidation();
@@ -575,8 +704,11 @@
     var selected = panne();
     if (selected) {
       var impact = norm(selected.impact);
-      if (impact === 'station bloquee') { draft.fields.stationBloquee = 'OUI'; draft.fields.coteBloque = 'NON'; }
-      if (impact === 'cote bloque') { draft.fields.stationBloquee = 'NON'; draft.fields.coteBloque = 'OUI'; }
+      var station = impact.indexOf('station') !== -1, side = impact.indexOf('cote') !== -1;
+      if (impact.indexOf('temp') === -1) {
+        if (station && !side) { draft.fields.stationBloquee = 'OUI'; draft.fields.coteBloque = 'NON'; }
+        if (side && !station) { draft.fields.stationBloquee = 'NON'; draft.fields.coteBloque = 'OUI'; }
+      }
     }
     renderAll();
   }
@@ -647,14 +779,15 @@
     var mail = buildEmail();
     if (validate(mail).length) return renderValidation();
 
-    var test = isTest(), list = recipients();
+    var test = isTest(), list = recipients(), custom = isCustom();
     var status = ticket.statuses[slot];
-    var resend = !test && (status === 'Envoyé' || !!draft.transmitted[slot]);
-    var message = (resend ? '⚠️ ' + slot + ' a DÉJÀ été envoyé. Renvoyer quand même ?\n\n' : 'Confirmer l\'envoi de ' + slot + ' ?\n\n') +
+    var resend = !test && !custom && (status === 'Envoyé' || !!draft.transmitted[slot]);
+    var label = custom ? 'ce mail libre' : slot;
+    var message = (resend ? 'Attention : ' + slot + ' a DÉJÀ été envoyé. Renvoyer quand même ?\n\n' : 'Confirmer l\'envoi de ' + label + ' ?\n\n') +
       'Objet : ' + mail.subject + '\n' +
-      (test ? '🧪 TEST vers ' + state.config.testEmail
+      (test ? 'TEST vers ' + state.config.testEmail
         : 'À (' + list.to.length + ') : ' + list.to.join(', ') + '\nCC (' + list.cc.length + ') : ' + (list.cc.join(', ') || '—')) +
-      (draft.body !== null ? '\n\n✏️ Le texte a été retouché manuellement.' : '');
+      (draft.body !== null && !custom ? '\n\nLe texte a été retouché manuellement.' : '');
     if (!window.confirm(message)) return;
 
     var selected = panne();
@@ -664,6 +797,7 @@
       var result = await App.api('sendEmail', {
         ticketId: ticket.id,
         emailSlot: slot,
+        variant: draft.variant,
         fields: sent,
         impact: selected ? selected.impact : '',
         to: list.to,
@@ -676,7 +810,7 @@
       App.toast(result.isTest ? 'Mail de test transmis à Make.' : 'Mail transmis à Make.', 'success');
       if (context !== draft) return;
       markSaved(ticket, sent);
-      if (!result.isTest) {
+      if (!result.isTest && !custom) {
         draft.transmitted[slot] = true;
         watchStatus(context, ticket.id, slot, [5000, 10000, 30000]);
       }
@@ -686,6 +820,57 @@
       busy = false;
       renderAll();
     }
+  }
+
+  /* ===================== COPIE VERS GMAIL ===================== */
+
+  /** Copie du contenu mis en forme, sans passer par l'envoi. */
+  async function copyMail() {
+    if (!draft) return;
+    var parsed = new DOMParser().parseFromString(buildEmail().html, 'text/html');
+    var html = parsed.body.innerHTML;
+    var frameDoc = $('#preview-frame').contentDocument;
+    var text = frameDoc && frameDoc.body ? frameDoc.body.innerText : parsed.body.textContent;
+    try {
+      if (!(navigator.clipboard && window.ClipboardItem)) throw new Error('clipboard');
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/html': new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob([text], { type: 'text/plain' })
+      })]);
+    } catch (e) {
+      // Repli : sélection d'une copie invisible puis commande de copie.
+      var holder = document.createElement('div');
+      holder.innerHTML = html;
+      holder.style.cssText = 'position:fixed;left:-9999px;top:0;';
+      document.body.appendChild(holder);
+      var range = document.createRange();
+      range.selectNodeContents(holder);
+      var selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      var ok = document.execCommand('copy');
+      selection.removeAllRanges();
+      holder.remove();
+      if (!ok) return App.toast('Copie impossible : sélectionnez l\'aperçu et copiez-le à la main.', 'error');
+    }
+    App.toast('Mail copié : collez-le dans Gmail (Ctrl+V). N\'oubliez pas l\'objet.', 'success');
+  }
+
+  async function copySubject() {
+    if (!draft) return;
+    var subject = buildEmail().subject;
+    try {
+      await navigator.clipboard.writeText(subject);
+    } catch (e) {
+      var input = document.createElement('textarea');
+      input.value = subject;
+      input.style.cssText = 'position:fixed;left:-9999px;';
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand('copy');
+      input.remove();
+    }
+    App.toast('Objet copié.', 'success');
   }
 
   /* ===================== MODALE NOUVELLE PANNE ===================== */
@@ -736,6 +921,13 @@
       if (!draft || b.dataset.slot === draft.slot || SLOTS.indexOf(b.dataset.slot) === -1 || !confirmDiscard()) return;
       resetOverrides();
       draft.slot = b.dataset.slot;
+      editing = false;
+      renderAll();
+    });
+    click('#variant-selector', '[data-variant]', function (b) {
+      if (!draft || b.dataset.variant === draft.variant || !confirmDiscard()) return;
+      resetOverrides();
+      draft.variant = b.dataset.variant;
       renderAll();
     });
     click('#panne-familles', '[data-famille]', function (b) { filter.famille = b.dataset.famille; renderPannes(); });
@@ -759,6 +951,11 @@
           renderValidation();
         });
       });
+    $('#f-person').addEventListener('input', function (e) {
+      draft.person = e.target.value;
+      renderSignature();
+      renderPreview();
+    });
 
     $('#test-toggle').addEventListener('change', function (e) {
       draft.testManual = e.target.checked;
@@ -779,6 +976,14 @@
       renderPreview();
       renderValidation();
     });
+    $('#custom-banner').addEventListener('input', function (e) {
+      draft.banner.text = e.target.value;
+      renderPreview();
+    });
+    $('#custom-color').addEventListener('change', function (e) {
+      draft.banner.color = e.target.value;
+      renderPreview();
+    });
     click('#device-selector', '[data-width]', function (b) {
       $$('#device-selector button').forEach(function (x) { x.classList.toggle('active', x === b); });
       $('#preview-frame').width = b.dataset.width;
@@ -796,6 +1001,8 @@
       editing = false;
       renderAll();
     });
+    $('#btn-copy').addEventListener('click', copyMail);
+    $('#btn-copy-subject').addEventListener('click', copySubject);
 
     $('#btn-save').addEventListener('click', save);
     $('#btn-send').addEventListener('click', send);
@@ -827,8 +1034,9 @@
     busy = false;
   });
   App.on('ticket:loaded', function (ticket) {
-    draft = { slot: 'Email 1', fields: fieldsFromTicket(ticket), panneId: '', testManual: false,
-      subject: null, body: null, transmitted: {} };
+    draft = { slot: 'Email 1', variant: 'retabli', fields: fieldsFromTicket(ticket), panneId: '', testManual: false,
+      subject: null, body: null, transmitted: {}, person: (ticket.personnes || [])[0] || '',
+      banner: { text: 'Information', color: '#20294E' } };
     resetManual();
     filter = { search: '', famille: '' };
     $('#panne-search').value = '';

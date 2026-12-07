@@ -15,6 +15,7 @@ var DEFAULTS = {
 var REQUIRED_PROPS = ['NOTION_TOKEN', 'APP_PASSWORD', 'MAKE_WEBHOOK_URL',
   'DB_TICKETS_ID', 'DB_MACHINES_ID', 'DB_ANNUAIRE_ID', 'DB_PANNES_ID'];
 var EMAIL_SLOTS = ['Email 1', 'Email 2', 'Email 3'];
+var CUSTOM_SLOT = 'Personnalisé'; // mail libre : aucun statut Notion associé
 var EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 
 var TICKET_FIELDS = {
@@ -40,13 +41,13 @@ var CONTACT_FIELDS = {
   droppers: ['Droppers']
 };
 var PANNE_FIELDS = {
-  famille: ['Famille de panne'],
-  impact: ['Impact par défaut'],
+  famille: ['Panne'],
+  impact: ['Impacts', 'Impact par défaut'],
   objet1: ['Objet Email 1'],
-  corps1: ['Modèle Corps Email 1'],
+  corps1: ['Corps Email 1', 'Modèle Corps Email 1'],
   objet2: ['Objet Email 2'],
-  corps2: ['Modèle Corps Email 2'],
-  consignes: ['Consignes / Actions internes'],
+  corps2: ['Corps Email 2', 'Modèle Corps Email 2'],
+  consignes: ['Actions', 'Consignes / Actions internes'],
   sites: ['Sites concernés']
 };
 
@@ -73,7 +74,8 @@ function doPost(e) {
       sendEmail: function () { return sendEmail_(req); },
       createPanne: function () { return createPanne_(req.panne); },
       createContact: function () { return createContact_(req.fields); },
-      updateContact: function () { return updateContact_(req.contactId, req.fields); }
+      updateContact: function () { return updateContact_(req.contactId, req.fields); },
+      archiveContact: function () { return archiveContact_(req.contactId); }
     };
     if (!routes.hasOwnProperty(req.action)) throw httpError_(400, 'Action inconnue : ' + req.action);
     return json_({ ok: true, data: routes[req.action](req) });
@@ -118,7 +120,7 @@ function fetchReferenceData_() {
 }
 
 function fetchTicket_(rawId) {
-  var page = getPageInDb_(rawId, 'DB_TICKETS_ID');
+  var page = findTicketPage_(rawId);
   var schema = notionBatch_([{ path: '/databases/' + dbId_('DB_TICKETS_ID') }])[0];
   expandRelations_([page]);
   var ticket = mapTicket_(page);
@@ -130,14 +132,55 @@ function fetchTicket_(rawId) {
   };
   ticket.coteMultiple = (findProp_(page.properties, TICKET_FIELDS.cote) || {}).type === 'multi_select';
 
-  // Codes erreur : titres des pages liées (information uniquement)
-  var codes = findProp_(page.properties, ['Codes erreur Dropper']);
-  var ids = codes && codes.relation ? codes.relation.map(function (r) { return r.id; }) : [];
-  var results = notionBatch_(ids.map(function (id) { return { path: '/pages/' + id }; }), true);
-  ticket.codesErreur = results.map(function (p) {
-    return p ? title_(p) : '(code non partagé avec l\'intégration)';
-  });
+  // Codes erreur, emplacement et description : informations pour l'opérateur uniquement
+  var props = page.properties;
+  ticket.codesErreur = texts_(findProp_(props, ['Codes erreur Dropper', 'Codes erreur']));
+  ticket.emplacements = texts_(findProp_(props, ['Emplacement (code erreur)', 'Emplacement']));
+  ticket.descriptions = texts_(findProp_(props, ['Description (code erreur)', 'Description']));
   return ticket;
+}
+
+/** Textes d'une propriété : relation (titres des pages liées), rollup, texte, sélection. */
+function texts_(p) {
+  if (!p) return [];
+  if (p.type === 'relation') {
+    var ids = p.relation.map(function (r) { return r.id; });
+    return notionBatch_(ids.map(function (id) { return { path: '/pages/' + id }; }), true)
+      .map(function (page) { return page ? title_(page) : '(page non partagée avec l\'intégration)'; });
+  }
+  var flat = function (v) {
+    return [].concat(v === null || v === undefined ? [] : v).reduce(function (all, x) {
+      return all.concat(Array.isArray(x) ? flat(x) : [x]);
+    }, []);
+  };
+  return flat(readValue_(p)).map(function (x) { return String(x).trim(); }).filter(String);
+}
+
+/**
+ * Trouve le ticket : URL Notion, identifiant (avec ou sans tirets) ou ID court (GEN-6550, 6550).
+ */
+function findTicketPage_(raw) {
+  var s = String(raw || '').trim();
+  var m = s.match(/^([A-Za-z]+)?[-\s]?(\d{1,9})$/);
+  if (!m) return getPageInDb_(s, 'DB_TICKETS_ID');
+  var db = dbId_('DB_TICKETS_ID');
+  var schema = notion_('get', '/databases/' + db).properties;
+  var key = Object.keys(schema).filter(function (k) { return schema[k].type === 'unique_id'; })[0];
+  var filter;
+  if (key) {
+    var prefix = (schema[key].unique_id || {}).prefix;
+    if (m[1] && prefix && m[1].toUpperCase() !== String(prefix).toUpperCase()) {
+      throw httpError_(400, 'Préfixe inconnu : ' + m[1] + ' (attendu ' + prefix + ')');
+    }
+    filter = { property: key, unique_id: { equals: Number(m[2]) } };
+  } else {
+    var numberKey = Object.keys(schema).filter(function (k) { return schema[k].type === 'number' && normalize_(k) === 'id'; })[0];
+    if (!numberKey) throw httpError_(400, 'La base Tickets n\'a pas de propriété ID exploitable');
+    filter = { property: numberKey, number: { equals: Number(m[2]) } };
+  }
+  var res = notion_('post', '/databases/' + db + '/query', { filter: filter, page_size: 1 });
+  if (!res.results.length) throw httpError_(404, 'Ticket introuvable : ' + s);
+  return res.results[0];
 }
 
 /* ===================== ÉCRITURE ===================== */
@@ -186,6 +229,13 @@ function updateContact_(rawId, fields) {
   return mapContact_(updated);
 }
 
+/** Archive la page (corbeille Notion, récupérable pendant 30 jours). */
+function archiveContact_(rawId) {
+  var page = getPageInDb_(rawId, 'DB_ANNUAIRE_ID');
+  notion_('patch', '/pages/' + page.id, { archived: true });
+  return { id: page.id };
+}
+
 /** Pas d'adresse = pas d'activation des cases d'envoi. */
 function checkContact_(fields, currentEmail, current) {
   var email = fields.email !== undefined ? String(fields.email || '').trim() : currentEmail;
@@ -211,7 +261,8 @@ function createInDb_(dbKey, fieldMap, values, titleText) {
 
 function sendEmail_(req) {
   var slot = req.emailSlot;
-  if (EMAIL_SLOTS.indexOf(slot) === -1) throw httpError_(400, 'emailSlot invalide');
+  var custom = slot === CUSTOM_SLOT;
+  if (!custom && EMAIL_SLOTS.indexOf(slot) === -1) throw httpError_(400, 'emailSlot invalide');
   if (!String(req.subject || '').trim()) throw httpError_(400, 'Objet vide');
   if (!String(req.htmlBody || '').trim()) throw httpError_(400, 'Corps du mail vide');
 
@@ -222,7 +273,7 @@ function sendEmail_(req) {
     var ticketId = page.id;
     var cache = CacheService.getScriptCache();
     var guardKey = 'sent_' + ticketId + '_' + slot.replace(' ', '');
-    var status = String(readValue_(findProp_(page.properties, [slot])) || '');
+    var status = custom ? '' : String(readValue_(findProp_(page.properties, [slot])) || '');
 
     // 1. Sauvegarde Notion avant tout envoi
     page = saveTicketFields_(page, req.fields);
@@ -233,13 +284,13 @@ function sendEmail_(req) {
     var isTest = req.isTest === true ||
       (!!ticket.siteId && cleanId_(ticket.siteId) === cleanId_(prop_('TEST_MACHINE_ID')));
 
-    if (!isTest && !req.forceResend) {
+    if (!isTest && !req.forceResend && !custom) {
       if (status === 'Envoyé') throw httpError_(409, slot + ' est déjà marqué "Envoyé"');
       if (cache.get(guardKey)) throw httpError_(409, slot + ' vient d\'être transmis, patientez 2 minutes');
     }
 
     // 3. Règles métier
-    var errors = validate_(ticket, slot, req.impact);
+    var errors = validate_(ticket, slot, req.impact, req.variant);
     var to = isTest ? [prop_('TEST_EMAIL')] : cleanEmails_(req.to);
     var cc = isTest ? [prop_('TEST_EMAIL')] : cleanEmails_(req.cc).filter(function (m) { return to.indexOf(m) === -1; });
     if (!to.length) errors.push('Aucun destinataire À');
@@ -262,7 +313,7 @@ function sendEmail_(req) {
     });
     var code = res.getResponseCode();
     if (code < 200 || code >= 300) {
-      if (!isTest) markSlot_(page, slot, "Erreur d'envoi");
+      if (!isTest && !custom) markSlot_(page, slot, "Erreur d'envoi");
       throw httpError_(502, 'Webhook Make en échec (HTTP ' + code + ')');
     }
     if (!isTest) cache.put(guardKey, '1', 120);
@@ -273,9 +324,10 @@ function sendEmail_(req) {
   }
 }
 
-function validate_(t, slot, impact) {
+function validate_(t, slot, impact, variant) {
   var errors = [];
   if (!t.siteId) errors.push('Site manquant');
+  if (slot === CUSTOM_SLOT) return errors;
   if (/temp/i.test(normalize_(impact))) return errors;
   var yn = ['OUI', 'NON'];
   var s = t.stationBloquee, c = t.coteBloque;
@@ -283,7 +335,9 @@ function validate_(t, slot, impact) {
   if (yn.indexOf(c) === -1) errors.push('Côté bloqué à renseigner');
   if (yn.indexOf(s) !== -1 && s === c) errors.push('Station bloquée et Côté bloqué doivent différer');
   if (c === 'OUI' && !t.cote.length) errors.push('Côté obligatoire');
-  if (slot === 'Email 2' && ['', 'non defini', 'o'].indexOf(normalize_(t.duree)) !== -1) {
+  if (slot === 'Email 2' && variant === 'ralenti') {
+    if (c !== 'OUI') errors.push('Service ralenti : Côté bloqué doit être OUI');
+  } else if (slot === 'Email 2' && ['', 'non defini', 'o'].indexOf(normalize_(t.duree)) !== -1) {
     errors.push('Temps ralentissement/interruption obligatoire');
   }
   return errors;
@@ -333,7 +387,9 @@ function mapContact_(page) {
 function mapPanne_(page) {
   var o = { id: page.id, name: title_(page), lastEdited: page.last_edited_time };
   Object.keys(PANNE_FIELDS).forEach(function (k) {
-    var v = readValue_(findProp_(page.properties, PANNE_FIELDS[k]));
+    var p = findProp_(page.properties, PANNE_FIELDS[k]);
+    if (p && p.type === 'title') p = null; // la colonne titre est déjà le nom de la panne
+    var v = readValue_(p);
     o[k] = k === 'sites' ? toArray_(v) : [].concat(v || []).join(', ');
   });
   return o;
@@ -342,12 +398,18 @@ function mapPanne_(page) {
 function mapTicket_(page) {
   var get = function (names) { return readValue_(findProp_(page.properties, names)); };
   var text = function (k) { return [].concat(get(TICKET_FIELDS[k]) || []).join(', ').trim(); };
-  var number = get(['ID']);
+  var idProp = findProp_(page.properties, ['ID']);
+  var idValue = idProp ? idProp[idProp.type] : null;
+  var number = idProp && idProp.type === 'unique_id' ? (idValue ? idValue.number : '') : idValue;
+  var shortId = idProp && idProp.type === 'unique_id' && idValue && idValue.number !== null
+    ? (idValue.prefix ? idValue.prefix + '-' : '') + idValue.number : String(number === null || number === undefined ? '' : number);
   var statuses = {};
   EMAIL_SLOTS.forEach(function (slot) { statuses[slot] = String(get([slot]) || ''); });
   return {
     id: page.id,
     number: number === null || number === undefined ? '' : String(number),
+    shortId: shortId,
+    personnes: toArray_(get(['Personne', 'Personnes'])),
     url: page.url,
     lastEdited: page.last_edited_time,
     siteId: toArray_(get(TICKET_FIELDS.site))[0] || '',
@@ -408,6 +470,7 @@ function readValue_(p) {
     case 'relation': return v.map(function (r) { return r.id; });
     case 'unique_id': return v && v.number !== null ? (v.prefix ? v.prefix + '-' : '') + v.number : '';
     case 'formula': return v ? v[v.type] : null;
+    case 'people': return v.map(function (u) { return u.name || ''; });
     case 'rollup':
       if (!v) return null;
       if (v.type !== 'array') return v[v.type];
@@ -432,6 +495,7 @@ function buildProps_(schema, fieldMap, values) {
     var value = values[field];
     if (value === undefined) return;
     var p = findProp_(schema, fieldMap[field]);
+    if (p && p.type === 'title') p = null; // le titre est écrit séparément
     if (!p) {
       var empty = value === null || value === '' || value === false || (Array.isArray(value) && !value.length);
       if (empty) return;
