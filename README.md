@@ -1,0 +1,106 @@
+# OUIDROP Mailer
+
+## Architecture
+
+```
+GitHub Pages                     Apps Script        Services
+index.html, styles.css, config.js
+app.js (moteur)        ──POST──> Code.gs ──> Notion (4 bases)
+mail.js, annuaire.js                    └─> Make (webhook) ──> Mail + statut Notion
+```
+
+## 1. Notion
+
+1. Créer une intégration interne (lecture, mise à jour et insertion de contenu) et copier son token.
+2. Sur chacune des 4 bases : `•••` > Connexions > ajouter l'intégration. Faire de même sur la base des codes erreur Dropper, sinon leurs noms ne s'affichent pas.
+3. L'ID d'une base est la suite de 32 caractères dans son URL, avant `?v=`.
+4. Chaque base doit n'avoir qu'**une seule source de données** (le code utilise l'API `2022-06-28`).
+
+## 2. Apps Script
+
+1. Créer un projet sur script.google.com et coller `Code.gs`.
+2. Paramètres du projet > Propriétés du script :
+
+| Propriété | Valeur |
+|---|---|
+| `NOTION_TOKEN` | token de l'intégration |
+| `APP_PASSWORD` | mot de passe long et unique |
+| `MAKE_WEBHOOK_URL` | URL du Custom Webhook (partie 3) |
+| `DB_TICKETS_ID` | ID base Tickets |
+| `DB_MACHINES_ID` | ID base Machines |
+| `DB_ANNUAIRE_ID` | ID base Annuaire |
+| `DB_PANNES_ID` | ID base Pannes |
+| `TEST_MACHINE_ID` | créé par `setupDefaults` |
+| `TEST_EMAIL` | créé par `setupDefaults` |
+
+3. Exécuter `setupDefaults`, puis `checkConfig` (autoriser les accès). Le journal liste les colonnes et leurs types.
+4. Déployer > Nouveau déploiement > Application Web : exécuter en tant que **Moi**, accès **Tout le monde**. Copier l'URL `/exec`.
+5. Après toute modification : Gérer les déploiements > Modifier > **Nouvelle version** (l'URL reste la même).
+
+## 3. Scénario Make
+
+### Module 1 – Webhooks > Custom webhook
+Créer le webhook, copier son URL dans `MAKE_WEBHOOK_URL`, cliquer sur « Redetermine data structure », puis exécuter `testMakeWebhook`.
+
+### Module 2 – Gmail (ou Email) > Send an email
+
+| Champ | Valeur |
+|---|---|
+| To | activer **Map**, puis `{{1.to}}` |
+| Cc | activer **Map**, puis `{{1.cc}}` |
+| Subject | `{{1.subject}}` |
+| Body type | Raw HTML / HTML |
+| Content | `{{1.htmlBody}}` |
+
+Si le module attend des objets plutôt que des adresses simples, utiliser le module Email qui accepte le tableau, ou intercaler un Iterator + Array aggregator.
+
+### Module 3 – Notion > Make an API Call
+
+Placer un **filtre** avant ce module : `1.isTest` égal à `false`.
+
+- URL : `/v1/pages/{{1.ticketId}}`
+- Method : `PATCH`
+- Headers : `Notion-Version` = `2022-06-28`, `Content-Type` = `application/json`
+- Body :
+
+```json
+{"properties":{"{{1.emailSlot}}":{"select":{"name":"Envoyé"}}}}
+```
+
+Si les colonnes `Email 1/2/3` sont de type *Statut*, remplacer `select` par `status`.
+
+### Error handler (sur le module 2)
+Clic droit sur le module 2 > Add error handler. Ajouter le même appel Notion (avec le même filtre `isTest`) et le corps ci-dessous, puis terminer par la directive **Ignore**.
+
+```json
+{"properties":{"{{1.emailSlot}}":{"select":{"name":"Erreur d'envoi"}}}}
+```
+
+Enfin, activer le scénario en exécution **immédiate**.
+
+## 4. Contrat d'API
+
+`POST <URL /exec>`, en-tête `Content-Type: text/plain;charset=utf-8`, corps `{ "action", "authPassword", ... }`.
+
+| action | paramètres |
+|---|---|
+| `verifyAuth` | – |
+| `fetchReferenceData` | – |
+| `fetchTicket` | `ticketId` |
+| `updateTicket` | `ticketId`, `fields` |
+| `sendEmail` | `ticketId`, `emailSlot`, `fields`, `impact`, `to`, `cc`, `subject`, `htmlBody`, `isTest`, `forceResend` |
+| `createPanne` | `panne` |
+| `createContact` | `fields` |
+| `updateContact` | `contactId`, `fields` |
+
+Réponse : `{ok:true,data}` ou `{ok:false,code,error}`. Le `401` est dans le champ `code`, car Apps Script répond toujours en HTTP 200.
+
+## 5. Bouton d'ouverture dans Notion
+
+Dans la base Tickets, ajouter une propriété **Formule** nommée « Mailer » :
+
+```
+link("✉️ Préparer le mail", "https://<org>.github.io/<repo>/?ticketId=" + id())
+```
+
+Remplacer `<org>` et `<repo>` par les vôtres.

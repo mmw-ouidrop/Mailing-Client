@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>OUIDROP Mailer</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="mail.js" defer></script>
+  <script src="annuaire.js" defer></script>
+</head>
+<body>
+
+<!-- ===== CONNEXION ===== -->
+<main id="login-screen" class="login" hidden>
+  <form id="login-form" class="card login-card">
+    <h1 class="brand">OUIDROP <span>Mailer</span></h1>
+    <label>Mot de passe
+      <input type="password" id="login-password" autocomplete="current-password" required>
+    </label>
+    <p id="login-error" class="alert alert-red" role="alert" hidden></p>
+    <button type="submit" id="login-submit" class="btn btn-primary btn-block">Se connecter</button>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header class="topbar">
+    <div class="brand">OUIDROP <span>Mailer</span></div>
+    <nav class="tabs">
+      <button type="button" data-tab="mail">✉️ Préparation Mail</button>
+      <button type="button" data-tab="annuaire">📒 Annuaire</button>
+    </nav>
+    <div class="topbar-actions">
+      <span id="sync-status" class="sync" data-state="idle" aria-live="polite">En attente</span>
+      <button type="button" id="btn-refresh" class="btn btn-ghost" title="Forcer l'actualisation depuis Notion">🔄 Actualiser</button>
+      <button type="button" id="btn-logout" class="btn btn-ghost" title="Se déconnecter">⏻</button>
+    </div>
+  </header>
+
+  <div id="desync-banner" class="desync" role="alert" hidden>
+    <span id="desync-text"></span>
+    <button type="button" id="btn-apply-sync" class="btn btn-light">Mettre à jour les données</button>
+  </div>
+
+  <!-- ===== ONGLET PRÉPARATION ===== -->
+  <section id="tab-mail" class="page" hidden>
+    <div class="card ticket-bar">
+      <form id="ticket-search" class="row">
+        <input type="text" id="ticket-input" placeholder="ID ou URL du ticket Notion" aria-label="Ticket Notion">
+        <button type="submit" class="btn btn-primary">Charger</button>
+        <button type="button" id="ticket-reload" class="btn" hidden>Recharger</button>
+        <a id="ticket-open" class="btn" target="_blank" rel="noopener" hidden>Ouvrir dans Notion ↗</a>
+      </form>
+      <div id="ticket-summary" class="muted" aria-live="polite">Aucun ticket chargé.</div>
+    </div>
+
+    <div id="mail-workspace" class="split" hidden>
+      <div class="col">
+        <div class="card">
+          <h2>Étape d'envoi</h2>
+          <div id="slot-selector" class="segmented">
+            <button type="button" data-slot="Email 1" class="active">Email 1 (Ouverture)</button>
+            <button type="button" data-slot="Email 2">Email 2 (Résolution / Blocage T°)</button>
+            <button type="button" data-slot="Email 3">Email 3 (Suivi)</button>
+          </div>
+          <div id="slot-alert"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Panne</h2>
+            <button type="button" id="btn-new-panne" class="btn btn-sm">+ Nouvelle panne</button>
+          </div>
+          <input type="search" id="panne-search" placeholder="Rechercher une panne…" aria-label="Rechercher une panne">
+          <div id="panne-familles" class="pills"></div>
+          <div id="panne-list" class="panne-list"></div>
+          <div id="panne-consigne" class="alert alert-blue" hidden></div>
+        </div>
+
+        <form id="ticket-form" class="card">
+          <div class="card-head">
+            <h2>Ticket <span id="f-number" class="badge"></span></h2>
+            <button type="button" id="btn-save" class="btn btn-sm">💾 Enregistrer sur Notion</button>
+          </div>
+          <label>Site <select id="f-site"></select></label>
+          <div class="grid-2">
+            <fieldset><legend>Station bloquée</legend><div id="f-station" class="segmented">
+              <button type="button" data-value="OUI">OUI</button><button type="button" data-value="NON">NON</button>
+            </div></fieldset>
+            <fieldset><legend>Côté bloqué</legend><div id="f-cote-bloque" class="segmented">
+              <button type="button" data-value="OUI">OUI</button><button type="button" data-value="NON">NON</button>
+            </div></fieldset>
+          </div>
+          <fieldset><legend>Côté</legend><div id="f-cote" class="pills"></div></fieldset>
+          <div class="grid-2">
+            <label>Heure de reprise prévue <input type="text" id="f-heure" placeholder="14h30"></label>
+            <label>Temps ralentissement/interruption <select id="f-duree"></select></label>
+          </div>
+          <label>Clients impactés <textarea id="f-clients" rows="2"></textarea></label>
+          <div class="readonly"><strong>Codes erreur Dropper</strong> <span id="f-codes" class="pills"></span></div>
+        </form>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Destinataires</h2>
+            <label class="switch"><input type="checkbox" id="test-toggle"><span></span> 🧪 Mode Test</label>
+          </div>
+          <div id="test-banner" class="alert alert-purple" hidden></div>
+          <div class="field-title">À (clients du site)</div>
+          <div id="to-tags" class="pills"></div>
+          <input type="email" id="to-input" placeholder="Ajouter une adresse puis Entrée" aria-label="Ajouter un destinataire">
+          <div class="field-title">CC (internes)</div>
+          <div id="cc-tags" class="pills"></div>
+          <input type="email" id="cc-input" placeholder="Ajouter une adresse puis Entrée" aria-label="Ajouter une copie">
+          <div id="prod-recipients" class="prod-recipients" hidden></div>
+        </div>
+
+        <div class="card send-card">
+          <ul id="validation-list" class="validation"></ul>
+          <div id="send-warnings"></div>
+          <button type="button" id="btn-send" class="btn btn-send btn-block" disabled>🚀 Envoyer le mail</button>
+        </div>
+      </div>
+
+      <div class="col col-preview">
+        <div class="card">
+          <label>Objet <input type="text" id="subject"></label>
+          <div class="toolbar">
+            <div id="device-selector" class="segmented">
+              <button type="button" data-width="600" class="active">💻 Desktop</button>
+              <button type="button" data-width="375">📱 Mobile</button>
+            </div>
+            <button type="button" id="btn-edit" class="btn btn-sm" aria-pressed="false">✏️ Retouche rapide du texte</button>
+            <button type="button" id="btn-reset" class="btn btn-sm">Réinitialiser le modèle</button>
+          </div>
+          <div class="preview-stage">
+            <iframe id="preview-frame" title="Aperçu de l'e-mail" sandbox="allow-same-origin" width="600"></iframe>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== ONGLET ANNUAIRE ===== -->
+  <section id="tab-annuaire" class="page" hidden>
+    <div class="card">
+      <div class="toolbar">
+        <input type="search" id="dir-search" class="grow" placeholder="Nom, e-mail, fonction, téléphone…" aria-label="Recherche">
+        <select id="dir-machine" aria-label="Machine"></select>
+        <button type="button" id="dir-new" class="btn btn-primary">+ Nouveau contact</button>
+      </div>
+      <div class="toolbar">
+        <label class="inline">Email 1 <select id="dir-email1"><option value="">Tous</option><option value="1">Coché ✅</option><option value="0">Non coché ❌</option></select></label>
+        <label class="inline">Email 2 <select id="dir-email2"><option value="">Tous</option><option value="1">Coché ✅</option><option value="0">Non coché ❌</option></select></label>
+        <label class="inline">CC Interne <select id="dir-cc"><option value="">Tous</option><option value="1">Coché 🏢</option><option value="0">Non coché</option></select></label>
+        <button type="button" id="dir-noemail" class="pill" aria-pressed="false">⚠️ Sans adresse e-mail</button>
+        <button type="button" id="dir-reset" class="btn btn-sm">Effacer les filtres</button>
+      </div>
+      <div id="dir-skills" class="pills"></div>
+      <div id="dir-count" class="muted"></div>
+    </div>
+    <div class="card table-wrap">
+      <table class="dir-table">
+        <thead><tr>
+          <th>Nom / Fonction</th><th>Contact</th><th>Machines</th><th>Skills</th>
+          <th>Niv. / Conf.</th><th>Email 1</th><th>Email 2</th><th>CC</th><th></th>
+        </tr></thead>
+        <tbody id="dir-body"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<!-- ===== MODALE PANNE ===== -->
+<dialog id="dlg-panne">
+  <form id="panne-form">
+    <h2>Nouvelle panne</h2>
+    <label>Panne <input type="text" name="nom" required></label>
+    <div class="grid-2">
+      <label>Famille (existante ou nouvelle) <input type="text" name="famille" list="dl-familles" required></label>
+      <label>Impact par défaut <select name="impact" required></select></label>
+    </div>
+    <datalist id="dl-familles"></datalist>
+    <p class="muted">Variables : {{Site}} {{ID}} {{Côté}} {{Heure de reprise prévue}} {{Temps ralentissement/interruption}} {{Clients impactés}}. **gras**, ligne vide = paragraphe. Modèle vide = texte standard.</p>
+    <label>Objet Email 1 <input type="text" name="objet1"></label>
+    <label>Modèle Corps Email 1 <textarea name="corps1" rows="4"></textarea></label>
+    <label>Objet Email 2 <input type="text" name="objet2"></label>
+    <label>Modèle Corps Email 2 <textarea name="corps2" rows="4"></textarea></label>
+    <label>Consignes / Actions internes <textarea name="consignes" rows="2"></textarea></label>
+    <div class="dlg-actions">
+      <button type="button" class="btn" data-close>Annuler</button>
+      <button type="submit" class="btn btn-primary">Créer la panne</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== MODALE CONTACT ===== -->
+<dialog id="dlg-contact">
+  <form id="contact-form" novalidate>
+    <h2 id="contact-title">Contact</h2>
+    <label>Nom <input type="text" name="name" required></label>
+    <div class="grid-2">
+      <label>Email <input type="email" name="email"></label>
+      <label>N°Téléphone <input type="tel" name="telephone"></label>
+    </div>
+    <label>Fonction <input type="text" name="fonction" list="dl-fonctions"></label>
+    <datalist id="dl-fonctions"></datalist>
+    <div class="grid-2">
+      <label>Niveau d'intervention <input type="number" name="niveau" step="1"></label>
+      <label>Indice de confiance /5 <input type="number" name="confiance" min="0" max="5" step="0.5"></label>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" name="email1"> Destinataire Email 1</label>
+      <label><input type="checkbox" name="email2"> Destinataire Email 2</label>
+      <label id="c-email3"><input type="checkbox" name="email3"> Destinataire Email 3</label>
+      <label><input type="checkbox" name="ccInterne"> CC Interne</label>
+    </div>
+    <fieldset><legend>Droppers</legend>
+      <input type="search" id="c-droppers-search" placeholder="Filtrer les machines…" aria-label="Filtrer les machines">
+      <div id="c-droppers" class="check-list"></div>
+    </fieldset>
+    <fieldset><legend>Skills</legend>
+      <div id="c-skills" class="pills"></div>
+    </fieldset>
+    <div class="dlg-actions">
+      <button type="button" class="btn" data-close>Annuler</button>
+      <button type="submit" class="btn btn-primary">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>
