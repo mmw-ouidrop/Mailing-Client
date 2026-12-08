@@ -117,3 +117,13 @@ Remplacer `<org>` et `<repo>` par les vôtres.
 - Signature : le champ **Personne** du ticket fournit le prénom (une seule personne, la première). Vide = signature maintenance classique.
 - Logo de la signature : celui de votre signature Gmail par défaut. Pour un lien durable, déposez l'image dans le dépôt et mettez son URL complète dans `signatureLogo` (`config.js`).
 - Annuaire > Ménage : « Conserver » masque un contact inactif 12 mois sur l'appareil utilisé ; « Archiver » l'envoie dans la corbeille Notion.
+
+
+## Modèles d'e-mail (design et structure)
+
+- **`mail-templates.js`** : tous les contenus éditables (statut et couleur du bandeau, cellules de la carte de synthèse, paragraphes, objets). La syntaxe est expliquée en tête du fichier. Modifier ce fichier ne touche ni la mise en page ni la signature.
+- **`mail.js`** : mise en page (bandeau, carte, pastilles de commandes, signature). Rarement à modifier.
+- **Clients impactés** : une ligne composée uniquement de numéros (séparés par virgule, point-virgule ou espace) devient des pastilles ; toute autre ligne est affichée en texte.
+- **Icône des bornes** (en haut à droite du bandeau) : station bloquée = deux rouges ; côté bloqué = côté concerné rouge, l'autre vert ; Email 2 « rétabli » = deux vertes ; masquée pour température, mail personnalisé ou si le côté n'est pas renseigné.
+- **`assets/`** : PNG utilisés dans le mail (logo blanc, 4 combinaisons de bornes). À publier avec le site : les clients mail ne supportent pas le SVG et chargent ces images via l'URL publique GitHub Pages. Sans publication (ouverture en local), les images n'apparaissent pas chez les destinataires.
+- Mobile : bandeau et carte s'adaptent (colonnes empilées sous 600 px).

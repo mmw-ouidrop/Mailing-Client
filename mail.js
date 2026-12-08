@@ -170,113 +170,165 @@
     };
   }
 
-  /** Construit le texte standard OUIDROP du cas courant (sans signature). */
-  function standard(v) {
-    var slot = draft.slot, zone = tempZone();
-    var station = draft.fields.stationBloquee === 'OUI';
-    var side = draft.fields.coteBloque === 'OUI';
-    var site = strong(v.site || '[Site]');
-    var greeting = p('Bonjour,');
-    var impacted = function (background, border) {
-      return v.clients ? box('Pour information, les clients avec les numéros de commande suivants ont été impactés : ' +
-        strong(v.clients), background, border) : '';
-    };
-    var r = { color: station ? '#EC7C7C' : side ? '#E67E22' : '#20294E' };
-    var name = v.site || '[Site]';
-    var idPart = v.id ? ' | ID : ' + v.id : '';
-    var body;
+  /* ---- Rendu des modèles (données dans mail-templates.js) ---- */
 
-    if (zone) {
-      var fresh = zone === 'fresh';
-      var zoneBadge = '<span style="background-color:' + (fresh ? '#7ceca9' : '#7cc5ec') +
-        ';padding:2px 8px;border-radius:4px;font-weight:bold;">' + (fresh ? 'frais' : 'surgelée') + '</span>';
-      var zoneName = fresh ? 'Zone du frais' : 'Zone surgelée';
-      r.color = '#EC7C7C';
+  var NAVY = '#0D2E5B', LIGHT = '#E5EAF5', LABEL = '#5b6784';
+  var BORNE_RED = 'rouge', BORNE_OK = 'vert';
 
-      if (slot === 'Email 1') {
-        r.subject = 'Incident température sur le ' + name + ' - Service ralenti';
-        r.banner = '⚠️ Alerte température — ' + zoneName;
-        body = greeting +
-          p('Nous constatons un problème de température sur le ' + site + ' sur la zone ' + (fresh ? 'du ' : '') + zoneBadge + '.') +
-          box('<strong>Seuils d’alerte :</strong><br>' + (fresh
-            ? '• Supérieur à 7°C pendant plus de 90 min<br>• Supérieur à 10°C pendant plus de 45 min'
-            : '• Supérieur à -15°C pendant plus de 90 min<br>• Supérieur à -10°C pendant plus de 45 min'),
-          '#FBE2EF', '#EC7C7C') +
-          p('Au-delà de ces seuils, la chaîne du froid n’est plus conforme et la qualité des produits stockés dans la zone concernée ne peut plus être garantie.') +
-          p('Nous vous remercions de nous indiquer par retour de mail votre position : maintien ou coupure de l’accès à la zone concernée.') +
-          box('⏱ Sans retour de votre part dans un délai de 30 minutes à compter de l’envoi de ce message, nous serons contraints de couper l’accès à la zone concernée jusqu’au rétablissement de températures conformes.',
-            '#20294E', '#EC7C7C', 'color:#ffffff;font-weight:bold;');
-      } else if (slot === 'Email 2') {
-        r.subject = 'Incident T° Blocage ' + zone.toUpperCase() + ' - ' + name;
-        r.banner = 'Blocage préventif — ' + zoneName;
-        body = greeting +
-          p('Nous vous informons du <strong>blocage préventif des caissons ' + (fresh ? 'frais' : 'surgelés') + '</strong> du ' + site + '.') +
-          p('Les retraits des clients et les chargements des livreurs sont suspendus sur cette zone.') +
-          p('Un déblocage reste possible sur réponse écrite et claire de votre part à ce mail.') +
-          p('Sans cette réponse, le blocage sera maintenu jusqu’au retour à la normale des températures.') +
-          (v.clients ? box('Les clients suivants sont impactés par le blocage de la zone : ' + strong(v.clients) +
-            '<br>Ces clients possédaient au moins un casier dans la zone bloquée.', '#FBE2EF', '#EC7C7C') : '');
-      } else {
-        r.subject = 'Suivi incident température sur le ' + name + idPart;
-        r.banner = 'Suivi température — ' + zoneName;
-        body = greeting + p('Nous revenons vers vous au sujet de l’incident de température survenu sur la zone ' +
-          (fresh ? 'du ' : '') + zoneBadge + ' du ' + site + '.') + p('Nous restons à votre disposition pour tout complément.');
+  function templates() { return window.OUIDROP_TEMPLATES || { colors: {}, cases: {} }; }
+
+  function assetUrl(name) {
+    var base = (window.OUIDROP_CONFIG || {}).assetBase;
+    try { return (base ? base.replace(/\/?$/, '/') : new URL('assets/', window.location.href).href) + name; }
+    catch (e) { return 'assets/' + name; }
+  }
+
+  /** Texte de modèle -> HTML : {variables} (déjà échappées), **gras**, \n. */
+  function fill(text, vars) {
+    return esc(text).replace(/\{(\w+)\}/g, function (m, k) { return k in vars ? vars[k] : m; })
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>');
+  }
+
+  var TONES = {
+    alert: { bg: '#FBE2EF', border: '#EC7C7C', extra: '' },
+    dark: { bg: '#20294E', border: '#EC7C7C', extra: 'color:#ffffff;font-weight:bold;' }
+  };
+
+  function renderParagraphs(items, vars) {
+    return items.map(function (it) {
+      if (typeof it === 'string') return p(fill(it, vars));
+      var on = !it.when || vars.raw[it.when];
+      if (it.unless && vars.raw[it.unless]) on = false;
+      var text = on ? (it.text !== undefined ? it.text : it.box) : it.else;
+      if (!text) return '';
+      if (it.box !== undefined || it.tone) {
+        var tone = TONES[it.tone] || TONES.alert;
+        return box(fill(text, vars), tone.bg, tone.border, tone.extra);
       }
-    } else if (slot === 'Email 1' && side) {
-      r.subject = 'Incident sur le ' + name + ' - Service ralenti' + idPart;
-      r.banner = 'Service ralenti';
-      body = greeting +
-        p('Nous vous informons que le service est actuellement ralenti sur le ' + site + '.') +
-        p('Actuellement, seule la borne de ' + strong(v.cote || '[Côté]') + ' est temporairement indisponible. Le chargement et les retraits peuvent être réalisés normalement sur l’autre côté de la borne.') +
-        (v.clients ? impacted('#fff1e2', '#E67E22')
-          : p('<strong>Aucun utilisateur n’est impacté par l’incident.</strong>', 'color:#27AE60;')) +
-        p(v.heure ? 'Nous avons communiqué une reprise à ' + strong(v.heure) + ' sur la borne concernée.'
-          : 'Nos équipes sont mobilisées afin de rétablir le service dans les meilleurs délais. Nous revenons vers vous pour vous indiquer une heure de reprise.') +
-        p('Nous vous tiendrons informés de l’évolution de la situation.');
-    } else if (slot === 'Email 1') {
-      r.subject = 'Incident sur le ' + name + ' - Service interrompu' + idPart;
-      r.banner = 'Service interrompu';
-      body = greeting +
-        p('Nous vous informons qu’un incident est actuellement en cours sur le ' + site + '.') +
-        impacted('#f2f4f6', '#20294E') +
-        p('Les utilisateurs présents sur place ont été invités à revenir ultérieurement. Nos équipes sont mobilisées et une intervention est en cours afin de rétablir le service dans les meilleurs délais.') +
-        p(v.heure ? 'Nous avons communiqué une reprise à ' + strong(v.heure) + ' sur les bornes. Nous vous tiendrons informés de l’évolution de la situation.'
-          : 'Nous revenons vers vous dans les plus brefs délais pour vous indiquer une heure de reprise.');
-    } else if (slot === 'Email 2' && draft.variant === 'ralenti') {
-      r.subject = 'Incident sur le ' + name + ' - Service ralenti' + idPart;
-      r.banner = 'Service ralenti';
-      r.color = '#E67E22';
-      body = greeting +
-        p('Le service est partiellement rétabli sur le ' + site + ' et reste ralenti.') +
-        p('Seule la borne de ' + strong(v.cote || '[Côté]') + ' est encore indisponible. Le chargement et les retraits peuvent être réalisés normalement sur l’autre côté de la borne.') +
-        (validDuration(v.duree) ? p('La durée de l’interruption de la station a été de ' + strong(v.duree) + '.') : '') +
-        p(v.heure ? 'Nous avons communiqué une reprise à ' + strong(v.heure) + ' sur la borne concernée.'
-          : 'Nos équipes restent mobilisées afin de rétablir le service dans les meilleurs délais. Nous revenons vers vous pour vous indiquer une heure de reprise.') +
-        impacted('#fff1e2', '#E67E22') +
-        p('Nous vous tiendrons informés de l’évolution de la situation.');
-    } else if (slot === 'Email 2') {
-      r.subject = 'Incident sur le ' + name + ' - Service rétabli' + idPart;
-      r.banner = 'Service rétabli';
-      r.color = '#27AE60';
-      body = greeting +
-        p(side
-          ? 'L’incident est désormais résolu, la borne impactée a été remise en fonctionnement et le service est pleinement opérationnel. La durée totale du ralentissement a été de ' + strong(v.duree || '[Durée]') + '.'
-          : 'L’incident est désormais résolu et le service est pleinement opérationnel. La durée totale de l’interruption a été de ' + strong(v.duree || '[Durée]') + '.') +
-        (v.heure ? p('La reprise du service a eu lieu à ' + strong(v.heure) + '.') : '') +
-        p('Nous poursuivons l’analyse pour identifier les causes exactes et prévenir toute récurrence.') +
-        (v.clients ? box('Pour information, seul(s) le(s) client(s) avec l’/les identifiant(s) suivant(s) a/ont été impacté(s) : ' +
-          strong(v.clients), '#f2f4f6', '#20294E') : '');
+      return p(fill(text, vars));
+    }).join('');
+  }
+
+  /** Sépare le champ « Clients impactés » : numéros (chiffres seuls) et texte libre.
+   *  Une ligne composée uniquement de numéros (séparés par virgule, point-virgule ou espace) donne des pastilles ;
+   *  toute autre ligne est conservée telle quelle comme texte. */
+  function parseClients(raw) {
+    var orders = [], notes = [];
+    String(raw || '').replace(/\r/g, '').split('\n').forEach(function (line) {
+      line = line.trim();
+      if (!line) return;
+      if (/^\d+([\s,;]+\d+)*[\s,;]*$/.test(line)) {
+        line.split(/[\s,;]+/).filter(Boolean).forEach(function (n) { if (orders.indexOf(n) === -1) orders.push(n); });
+      } else notes.push(line);
+    });
+    return { orders: orders, notes: notes };
+  }
+
+  function chips(orders) {
+    return orders.map(function (n) {
+      return '<span style="display:inline-block;background-color:#ffffff;border:1px solid #c3cde6;border-radius:12px;padding:3px 10px;margin:0 6px 6px 0;' +
+        FONT + 'font-size:13px;font-weight:bold;color:' + NAVY + ';">' + esc(n) + '</span>';
+    }).join('');
+  }
+
+  function renderClients(def, raw, accent) {
+    if (def === false || !def) return '';
+    var c = parseClients(raw);
+    var inner;
+    if (!c.orders.length && !c.notes.length) {
+      if (!def.empty) return '';
+      inner = '<div style="' + FONT + 'font-size:14px;font-weight:bold;color:#27AE60;">' + esc(def.empty) + '</div>';
     } else {
-      r.subject = 'Incident sur le ' + name + ' - Suivi' + idPart;
-      r.banner = 'Suivi d’incident';
-      body = greeting +
-        p('Nous revenons vers vous au sujet de l’incident survenu sur le ' + site + '.') +
-        (v.heure ? p('Heure de reprise communiquée : ' + strong(v.heure) + '.') : '') +
-        impacted('#f2f4f6', '#20294E') +
-        p('Nous restons à votre disposition pour tout complément.');
+      inner = '<div style="' + FONT + 'font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:' + LABEL + ';font-weight:bold;padding-bottom:6px;">' +
+        esc(def.label || 'Clients impactés') + (c.orders.length ? ' (' + c.orders.length + ')' : '') + '</div>' +
+        (c.orders.length ? '<div>' + chips(c.orders) + '</div>' : '') +
+        c.notes.map(function (n) {
+          return '<div style="' + FONT + 'font-size:13px;line-height:1.5;color:#20294E;padding-top:2px;">' + esc(n) + '</div>';
+        }).join('') +
+        (def.note ? '<div style="' + FONT + 'font-size:12px;color:' + LABEL + ';padding-top:6px;">' + esc(def.note) + '</div>' : '');
     }
-    r.body = body;
-    return r;
+    return '<tr><td colspan="2" style="padding:12px 14px 8px;border-top:1px solid #cdd6ec;">' + inner + '</td></tr>';
+  }
+
+  function renderCard(def, vars, rawClients, accent) {
+    var cells = def.card.filter(function (c) { return c.empty || !c.when || vars.raw[c.when]; }).map(function (c) {
+      var has = (!c.when || vars.raw[c.when]) && textOf(fill(c.value, vars)).trim();
+      return { label: fill(c.label, vars), value: has ? fill(c.value, vars) : '<span style="font-weight:normal;color:' + LABEL + ';">' + esc(c.empty) + '</span>' };
+    });
+    var td = function (c, w, span) {
+      return '<td class="od-cell" ' + (span ? 'colspan="2" ' : 'width="' + w + '" ') + 'valign="top" style="padding:10px 14px;' + FONT + '">' +
+        '<div style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:' + LABEL + ';font-weight:bold;">' + c.label + '</div>' +
+        '<div style="font-size:16px;line-height:1.35;font-weight:bold;color:' + NAVY + ';padding-top:2px;">' + c.value + '</div></td>';
+    };
+    var rows = '';
+    for (var i = 0; i < cells.length; i += 2) {
+      var a = cells[i], b = cells[i + 1];
+      rows += '<tr>' + (b ? td(a, '60%') + td(b, '40%') : td(a, '', true)) + '</tr>';
+    }
+    return '<table role="presentation" class="od-summary" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="' + LIGHT +
+      '" style="background-color:' + LIGHT + ';border-radius:6px;margin:0 0 20px;">' + rows + renderClients(def.clients, rawClients, accent) + '</table>';
+  }
+
+  /** Icône bornes (gauche, droite) : null = non affichée. */
+  function bornes(key) {
+    if (draft.slot === CUSTOM || key.indexOf('temp') === 0) return null;
+    var f = draft.fields, side = norm(f.cote.join(' '));
+    var L = BORNE_OK, R = BORNE_OK, text;
+    if (key === 'email2-retabli') text = 'Bornes gauche et droite opérationnelles';
+    else if (f.stationBloquee === 'OUI') { L = R = BORNE_RED; text = 'Bornes gauche et droite bloquées'; }
+    else if (f.coteBloque === 'OUI' && side) {
+      var g = side.indexOf('gauche') !== -1, d = side.indexOf('droite') !== -1;
+      if (g) L = BORNE_RED;
+      if (d) R = BORNE_RED;
+      if (!g && !d) return null;
+      text = g && d ? 'Bornes gauche et droite bloquées' : 'Borne ' + (g ? 'gauche' : 'droite') + ' bloquée, l’autre opérationnelle';
+    } else return null;
+    return { file: 'bornes-gauche-' + L + '-droite-' + R + '.png', text: text };
+  }
+
+  function caseKey() {
+    var zone = tempZone(), slot = draft.slot, side = draft.fields.coteBloque === 'OUI';
+    if (zone) return 'temp-' + (slot === 'Email 1' ? '1' : slot === 'Email 2' ? '2' : '3');
+    if (slot === 'Email 1') return side ? 'email1-ralenti' : 'email1-interrompu';
+    if (slot === 'Email 2') return draft.variant === 'ralenti' ? 'email2-ralenti' : 'email2-retabli';
+    return 'suivi';
+  }
+
+  function templateVars(v) {
+    var zone = tempZone(), fresh = zone === 'fresh';
+    var f = draft.fields, side = f.coteBloque === 'OUI';
+    var raw = {
+      site: v.site, id: v.id ? String(v.id) : '', cote: v.cote, heure: v.heure, duree: v.duree,
+      dureeOk: validDuration(v.duree) ? v.duree : '', side: side ? '1' : ''
+    };
+    var vars = {
+      raw: raw,
+      site: esc(v.site || '[Site]'), id: esc(raw.id), idPart: raw.id ? ' | ID : ' + esc(raw.id) : '',
+      cote: esc(v.cote || '[Côté]'), heure: esc(v.heure), duree: esc(v.duree || '[Durée]'), dureeOk: esc(raw.dureeOk),
+      dureeLabel: side ? 'Durée du ralentissement' : 'Durée de l’interruption',
+      zone: zone ? (fresh ? 'FRESH' : 'FREEZE') : '', zoneName: fresh ? 'Zone du frais' : 'Zone surgelée',
+      zoneDu: fresh ? 'du ' : '', zoneNoun: fresh ? 'frais' : 'surgelés',
+      zoneBadge: '<span style="background-color:' + (fresh ? '#7ceca9' : '#7cc5ec') + ';padding:2px 8px;border-radius:4px;font-weight:bold;">' +
+        (fresh ? 'frais' : 'surgelée') + '</span>',
+      seuils: fresh ? '• Supérieur à 7°C pendant plus de 90 min\n• Supérieur à 10°C pendant plus de 45 min'
+        : '• Supérieur à -15°C pendant plus de 90 min\n• Supérieur à -10°C pendant plus de 45 min'
+    };
+    return vars;
+  }
+
+  /** Cas courant -> { subject, banner, color, body, cardHtml, bornes }. Données : mail-templates.js. */
+  function standard(v) {
+    var key = caseKey(), t = templates(), def = t.cases[key];
+    var vars = templateVars(v);
+    var color = t.colors[def.color] || NAVY;
+    var subject = textOf(fill(def.subject, vars));
+    return {
+      key: key, color: color, banner: def.status,
+      subject: subject,
+      body: renderParagraphs(def.text, vars),
+      cardHtml: renderCard(def, vars, v.clients, color),
+      bornes: bornes(key)
+    };
   }
 
   var VARIABLES = {
@@ -354,18 +406,32 @@
       '<p style="margin:14px 0 0;max-width:536px;' + font + 'font-size:10px;line-height:13px;color:#888888;">The content of this email is confidential and intended for the recipient specified in message only. It is strictly forbidden to share any part of this message with any third party, without a written consent of the sender. If you received this message by mistake, please reply to this message and follow with its deletion, so that we can ensure such a mistake does not occur in the future.</p>';
   }
 
-  function wrap(subject, color, banner, body) {
+  function wrap(subject, color, banner, body, cardHtml, borneInfo) {
+    var chip = borneInfo
+      ? '<td class="od-bornes" align="right" valign="middle" style="padding-left:12px;white-space:nowrap;">' +
+        '<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="right"><tr><td bgcolor="#ffffff" style="background-color:#ffffff;border-radius:8px;padding:6px 8px;">' +
+        '<img class="od-borne-img" src="' + esc(assetUrl(borneInfo.file)) + '" height="44" alt="' + esc(borneInfo.text) + '" title="' + esc(borneInfo.text) +
+        '" style="display:block;border:0;height:44px;width:auto;"></td></tr></table></td>' : '';
     return '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width, initial-scale=1"><title>' + esc(subject) + '</title>' +
-      '<style>@media only screen and (max-width:599px){.od-card{width:100%!important}' +
-      '.od-pad{padding-left:18px!important;padding-right:18px!important}.od-outer{padding:0!important}}</style></head>' +
+      '<style>@media only screen and (max-width:599px){.od-card{width:100%!important;border-radius:0!important}' +
+      '.od-pad{padding-left:16px!important;padding-right:16px!important}.od-outer{padding:0!important}' +
+      '.od-head{padding:12px 16px!important;border-radius:0!important}.od-title{font-size:15px!important;letter-spacing:.02em!important}' +
+      '.od-logo-img{width:16px!important;height:auto!important}.od-logo{width:24px!important}' +
+      '.od-borne-img{height:34px!important}.od-bornes{padding-left:8px!important}' +
+      '.od-cell{display:block!important;width:100%!important;box-sizing:border-box!important;padding:8px 14px!important}}</style></head>' +
       '<body style="margin:0;padding:0;background-color:#f2f4f6;">' +
       '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f2f4f6" style="background-color:#f2f4f6;">' +
       '<tr><td align="center" class="od-outer" style="padding:20px 0;">' +
       '<table role="presentation" class="od-card" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:100%;background-color:#ffffff;border-radius:6px;box-shadow:0 2px 8px rgba(32,41,78,0.12);">' +
-      '<tr><td class="od-pad" bgcolor="' + color + '" style="background-color:' + color + ';border-radius:6px 6px 0 0;padding:16px 32px;' + FONT +
-      'font-size:16px;font-weight:bold;text-transform:uppercase;color:#ffffff;text-align:center;">' + esc(banner) + '</td></tr>' +
-      '<tr><td id="od-body" class="od-pad" style="padding:28px 32px 4px;' + TEXT + '">' + body + '</td></tr>' +
+      '<tr><td class="od-head" bgcolor="' + color + '" style="background-color:' + color + ';border-radius:6px 6px 0 0;padding:16px 32px;">' +
+      '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' +
+      '<td class="od-logo" width="34" valign="middle" style="width:34px;"><img class="od-logo-img" src="' + esc(assetUrl('logo-o-white.png')) +
+      '" width="20" height="38" alt="OUIDROP" style="display:block;border:0;"></td>' +
+      '<td class="od-title" valign="middle" style="' + FONT + 'font-size:18px;font-weight:bold;text-transform:uppercase;letter-spacing:.03em;color:#ffffff;text-align:left;">' + esc(banner) + '</td>' +
+      chip + '</tr></table></td></tr>' +
+      (cardHtml ? '<tr><td id="od-card" class="od-pad" style="padding:24px 32px 0;' + TEXT + '">' + cardHtml + '</td></tr>' : '') +
+      '<tr><td id="od-body" class="od-pad" style="padding:' + (cardHtml ? '4px' : '24px') + ' 32px 4px;' + TEXT + '">' + body + '</td></tr>' +
       '<tr><td id="od-signature" class="od-pad" style="padding:0 32px 28px;' + TEXT + '">' + signature() + '</td></tr>' +
       '</table></td></tr></table></body></html>';
   }
@@ -386,13 +452,13 @@
         if (model['corps' + n].trim()) {
           r.body = customBody(model['corps' + n], v, notes);
           notes.custom = true;
-          notes.clientsMissing = !!v.clients && !/\{\{\s*clients impact/i.test(model['corps' + n]);
+          notes.clientsMissing = false; // les clients sont toujours affichés dans la carte de synthèse
         }
       }
     }
     var subject = draft.subject !== null ? draft.subject : r.subject;
     var body = draft.body !== null ? draft.body : r.body;
-    return { subject: subject, html: wrap(subject, r.color, r.banner, body), notes: notes };
+    return { subject: subject, html: wrap(subject, r.color, r.banner, body, r.cardHtml, r.bornes), notes: notes };
   }
 
   /* ===================== APERÇU ET RETOUCHE ===================== */
