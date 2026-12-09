@@ -41,7 +41,7 @@ var CONTACT_FIELDS = {
   droppers: ['Droppers']
 };
 var PANNE_FIELDS = {
-  famille: ['Panne'],
+  famille: ['Famille', 'Catégorie'], // optionnel : la colonne titre "Panne" est le nom de la panne
   impact: ['Impacts', 'Impact par défaut'],
   objet1: ['Objet Email 1'],
   corps1: ['Corps Email 1', 'Modèle Corps Email 1'],
@@ -71,6 +71,7 @@ function doPost(e) {
       fetchReferenceData: fetchReferenceData_,
       fetchTicket: function () { return fetchTicket_(req.ticketId); },
       updateTicket: function () { return updateTicket_(req.ticketId, req.fields); },
+      fetchSentTickets: function () { return fetchSentTickets_(req.from, req.to); },
       sendEmail: function () { return sendEmail_(req); },
       createPanne: function () { return createPanne_(req.panne); },
       createContact: function () { return createContact_(req.fields); },
@@ -117,6 +118,31 @@ function fetchReferenceData_() {
     },
     fetchedAt: new Date().toISOString()
   };
+}
+
+/**
+ * Suivi des envois : tickets modifiés entre from et to (ISO) dont au moins un mail a un statut.
+ * La date de référence est la dernière modification du ticket (Make écrit "Envoyé" dans Notion).
+ */
+function fetchSentTickets_(from, to) {
+  var start = new Date(from), end = new Date(to);
+  if (isNaN(start) || isNaN(end) || start > end) throw httpError_(400, 'Période invalide');
+  var filter = { and: [
+    { timestamp: 'last_edited_time', last_edited_time: { on_or_after: start.toISOString() } },
+    { timestamp: 'last_edited_time', last_edited_time: { on_or_before: end.toISOString() } }
+  ] };
+  var pages = [], cursor = null, guard = 0;
+  do {
+    var body = { page_size: 100, filter: filter, sorts: [{ timestamp: 'last_edited_time', direction: 'descending' }] };
+    if (cursor) body.start_cursor = cursor;
+    var r = notion_('post', '/databases/' + dbId_('DB_TICKETS_ID') + '/query', body);
+    pages = pages.concat(r.results);
+    cursor = r.has_more ? r.next_cursor : null;
+  } while (cursor && ++guard < 10);
+  var tickets = pages.map(mapTicket_).filter(function (t) {
+    return EMAIL_SLOTS.some(function (s) { return String(t.statuses[s] || '').trim(); });
+  });
+  return { tickets: tickets, truncated: !!cursor, from: start.toISOString(), to: end.toISOString() };
 }
 
 function fetchTicket_(rawId) {
@@ -199,7 +225,6 @@ function saveTicketFields_(page, fields) {
 
 function createPanne_(panne) {
   if (!panne || !String(panne.nom || '').trim()) throw httpError_(400, 'Nom de la panne obligatoire');
-  if (!panne.famille) throw httpError_(400, 'Famille de panne obligatoire');
   if (!panne.impact) throw httpError_(400, 'Impact par défaut obligatoire');
   var page = createInDb_('DB_PANNES_ID', PANNE_FIELDS, panne, String(panne.nom).trim());
   return mapPanne_(page);

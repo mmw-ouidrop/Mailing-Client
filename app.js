@@ -378,9 +378,10 @@
   /* ---------- Navigation et démarrage ---------- */
 
   function showTab(name) {
-    state.tab = name === 'annuaire' ? 'annuaire' : 'mail';
+    state.tab = name === 'annuaire' || name === 'suivi' ? name : 'mail';
     $$('.tabs button').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === state.tab); });
     $('#tab-mail').hidden = state.tab !== 'mail';
+    $('#tab-suivi').hidden = state.tab !== 'suivi';
     $('#tab-annuaire').hidden = state.tab !== 'annuaire';
     emit('tab', state.tab);
   }
@@ -427,7 +428,8 @@
   window.App = {
     $: $, $$: $$, esc: esc, toast: toast, sameId: sameId, machineName: machineName,
     state: state, on: on, emit: emit, api: api,
-    upsert: upsert, remove: remove, icon: icon, syncReference: syncReference, loadTicket: loadTicket, setTicket: setTicket
+    upsert: upsert, remove: remove, icon: icon, syncReference: syncReference, loadTicket: loadTicket, setTicket: setTicket,
+    showTab: function (name) { location.hash = name; }
   };
 
   // Les scripts "defer" des onglets s'enregistrent avant DOMContentLoaded.

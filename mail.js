@@ -12,7 +12,6 @@
   var IMPACTS = ['Station bloquée', 'Côté bloqué', 'Température Fresh', 'Température Freeze'];
   var FIELD_KEYS = ['site', 'stationBloquee', 'coteBloque', 'cote', 'heureReprise', 'duree', 'clientsImpactes'];
   var EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
-  var DEFAULT_LOGO = 'https://ci3.googleusercontent.com/mail-sig/AIorK4xRYKc6pCOixdNUEQ1Gx8ZY09jNq4ytLiAhgjOpEbEhT53qNFJH5S79iwok8Ely60MXYgiHv9cd0C5v';
 
   var draft = null;     // saisie en cours pour le ticket affiché
   var busy = false;     // sauvegarde ou envoi en cours
@@ -226,8 +225,8 @@
 
   function chips(orders) {
     return orders.map(function (n) {
-      return '<span style="display:inline-block;background-color:#ffffff;border:1px solid #c3cde6;border-radius:12px;padding:3px 10px;margin:0 6px 6px 0;' +
-        FONT + 'font-size:13px;font-weight:bold;color:' + NAVY + ';">' + esc(n) + '</span>';
+      return '<span style="display:inline-block;background-color:#ffffff;border:1px solid #c3cde6;border-radius:12px;padding:3px 10px;margin:0 6px 6px 0;white-space:nowrap;' +
+        FONT + 'font-size:13px;font-weight:bold;letter-spacing:.2px;color:' + NAVY + ';">' + esc(n) + '</span>';
     }).join('');
   }
 
@@ -243,7 +242,7 @@
         esc(def.label || 'Clients impactés') + (c.orders.length ? ' (' + c.orders.length + ')' : '') + '</div>' +
         (c.orders.length ? '<div>' + chips(c.orders) + '</div>' : '') +
         c.notes.map(function (n) {
-          return '<div style="' + FONT + 'font-size:13px;line-height:1.5;color:#20294E;padding-top:2px;">' + esc(n) + '</div>';
+          return '<div style="' + FONT + 'font-size:13px;line-height:1.5;color:#20294E;padding-top:2px;word-break:break-word;">' + esc(n) + '</div>';
         }).join('') +
         (def.note ? '<div style="' + FONT + 'font-size:12px;color:' + LABEL + ';padding-top:6px;">' + esc(def.note) + '</div>' : '');
     }
@@ -271,7 +270,7 @@
 
   /** Icône bornes (gauche, droite) : null = non affichée. */
   function bornes(key) {
-    if (draft.slot === CUSTOM || key.indexOf('temp') === 0) return null;
+    if (draft.slot === CUSTOM || key === 'suivi') return null;
     var f = draft.fields, side = norm(f.cote.join(' '));
     var L = BORNE_OK, R = BORNE_OK, text;
     if (key === 'email2-retabli') text = 'Bornes gauche et droite opérationnelles';
@@ -372,38 +371,33 @@
   }
 
   /** Formule de politesse et signature : classique, ou avec le prénom de la personne. */
+  /** Signature : bloc OUIDROP (logo, filet, nom, coordonnées) + bandeau de pied de page. */
   function signature() {
-    var color = '#20294E', font = 'font-family:Arial,sans-serif;';
-    var name = firstName(draft.person);
-    var logo = (window.OUIDROP_CONFIG || {}).signatureLogo || DEFAULT_LOGO;
-    var line1 = 'margin:1px;line-height:17px;font-weight:700;color:' + color + ';';
-    var picto = function (kind) {
-      return '<img src="https://signaturehound.com/api/v1/png/' + kind + '/default/0D2E5B.png" alt="" width="17" height="17" style="display:block;border:0;max-width:17px;">';
-    };
-    var row = function (kind, inner) {
-      return '<tr><td valign="middle" style="padding:1px 5px 1px 0;vertical-align:middle;">' + picto(kind) + '</td>' +
-        '<td valign="middle" style="padding:1px 0;vertical-align:middle;line-height:17px;' + font + 'font-size:13px;color:' + color + ';">' + inner + '</td></tr>';
-    };
-    var link = function (href, label, bold) {
-      return '<a href="' + href + '" style="' + font + 'font-size:13px;color:' + color + ';' + (bold ? 'font-weight:700;' : '') + '">' + label + '</a>';
-    };
+    var navy = '#0d2e5b', cfg = window.OUIDROP_CONFIG || {};
+    var name = firstName(draft.person) || 'Maintenance';
+    var logo = cfg.signatureLogo || assetUrl('logo-o.png');
+    var title = 'font-family:\'Saira Condensed\',Arial,sans-serif;font-weight:bold;text-transform:uppercase;';
+    var inter = 'font-family:\'Inter\',Arial,sans-serif;';
+    var banner = cfg.signatureBanner
+      ? '<img src="' + esc(cfg.signatureBanner) + '" alt="OUIDROP" width="635" style="display:block;width:100%;max-width:635px;height:auto;border:0;">'
+      : '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="' + navy + '" style="max-width:635px;background-color:' + navy + ';border-radius:4px;"><tr>' +
+        '<td align="center" style="padding:14px 0;"><img src="' + esc(assetUrl('logo-o-white.png')) + '" alt="OUIDROP" width="22" height="42" style="display:block;border:0;"></td></tr></table>';
     var card =
-      '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>' +
-      '<td align="center" valign="top" style="padding:0 16px 0 0;vertical-align:top;">' +
-        '<img src="' + esc(logo) + '" alt="OUIDROP" width="96" height="46" style="display:block;border:0;"></td>' +
-      '<td valign="top" style="vertical-align:top;"><table role="presentation" cellpadding="0" cellspacing="0" border="0">' +
-        '<tr><td style="padding:0 1px 9px 0;border-bottom:2px solid ' + color + ';' + font + 'font-size:13px;line-height:17px;">' +
-          (name ? '<p style="' + line1 + '">' + esc(name) + '</p>' : '') +
-          '<p style="' + line1 + '">Support Technique Ouidrop</p></td></tr>' +
-        '<tr><td style="padding:9px 1px 0 0;"><table role="presentation" cellpadding="0" cellspacing="0" border="0">' +
-          row('email', link('mailto:maintenance@ouidrop.fr', 'maintenance@ouidrop.fr')) +
-          row('phone', link('tel:+33970702223', '09 70 70 22 23')) +
-          row('map', '<span style="' + font + 'font-size:13px;color:' + color + ';">12 rue Robert Mathieu, 33075 Bruges</span>') +
-          row('website', link('http://www.ouidrop.fr/', 'ouidrop.fr', true)) +
-        '</table></td></tr></table></td></tr></table>';
+      '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' +
+      '<td width="38" valign="middle" style="width:38px;vertical-align:middle;"><img src="' + esc(logo) + '" alt="OUIDROP" width="38" height="70" style="display:block;width:38px;height:auto;border:0;"></td>' +
+      '<td width="20" style="width:20px;font-size:0;line-height:0;">&nbsp;</td>' +
+      '<td width="2" valign="middle" style="width:2px;vertical-align:middle;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>' +
+        '<td height="77" style="height:77px;font-size:0;line-height:0;border-left:2px solid ' + navy + ';">&nbsp;</td></tr></table></td>' +
+      '<td width="20" style="width:20px;font-size:0;line-height:0;">&nbsp;</td>' +
+      '<td valign="middle" style="vertical-align:middle;text-align:left;"><p style="font-size:14px;mso-line-height-rule:exactly;color:' + navy + ';line-height:21px;margin:0;padding:0;">' +
+        '<span style="font-size:18px;' + title + '">' + esc(name) + '</span><br>' +
+        '<span style="font-size:12px;' + title + '">Support technique</span><br>' +
+        '<span style="font-size:15px;line-height:23px;' + inter + '">(+33) 9 70 70 22 23 &bull; <a href="mailto:maintenance@ouidrop.fr" style="color:' + navy + ';text-decoration:none;">maintenance@ouidrop.fr</a></span><br>' +
+        '<span style="font-size:16px;line-height:24px;' + inter + '"><a href="https://ouidrop.fr" style="color:' + navy + ';text-decoration:none;">ouidrop.fr</a></span>' +
+      '</p></td></tr></table>';
     return p('Nous restons disponibles et joignables au ' + PHONE + '.') +
       p('Cordialement,', 'margin-bottom:12px;') + card +
-      '<p style="margin:14px 0 0;max-width:536px;' + font + 'font-size:10px;line-height:13px;color:#888888;">The content of this email is confidential and intended for the recipient specified in message only. It is strictly forbidden to share any part of this message with any third party, without a written consent of the sender. If you received this message by mistake, please reply to this message and follow with its deletion, so that we can ensure such a mistake does not occur in the future.</p>';
+      '<div style="height:20px;line-height:20px;font-size:0;">&nbsp;</div>' + banner;
   }
 
   function wrap(subject, color, banner, body, cardHtml, borneInfo) {
@@ -635,7 +629,10 @@
     pannes.sort(function (a, b) { return (here(b) - here(a)) || a.name.localeCompare(b.name, 'fr'); });
     var families = unique(pannes.map(function (x) { return x.famille; })).sort();
     if (families.indexOf(filter.famille) === -1) filter.famille = '';
-    $('#panne-familles').innerHTML = [''].concat(families).map(function (f) {
+    $('#panne-familles').hidden = !families.length;
+    var famLabel = $('#lbl-famille');
+    if (famLabel) famLabel.hidden = !families.length && !(state.options.familles || []).length;
+    $('#panne-familles').innerHTML = (families.length ? [''] : []).concat(families).map(function (f) {
       return '<button type="button" class="pill" data-famille="' + esc(f) + '" aria-pressed="' + (f === filter.famille) + '">' + esc(f || 'Toutes') + '</button>';
     }).join('');
 
@@ -646,7 +643,7 @@
     $('#panne-list').innerHTML = list.map(function (x) {
       return '<button type="button" class="panne-item' + (draft && x.id === draft.panneId ? ' active' : '') + '" data-id="' + esc(x.id) + '">' +
         '<span>' + esc(x.name) + (here(x) ? ' <span class="badge badge-orange">Ce site</span>' : '') + '</span>' +
-        '<span class="muted">' + esc(x.famille) + '</span></button>';
+        (x.famille ? '<span class="muted">' + esc(x.famille) + '</span>' : '') + '</button>';
     }).join('') || '<p class="muted">Aucune panne trouvée.</p>';
 
     var selected = panne();
@@ -956,7 +953,7 @@
     var button = $('[type=submit]', form);
     var data = Object.fromEntries(new FormData(form));
     Object.keys(data).forEach(function (k) { data[k] = data[k].trim(); });
-    if (!data.nom || !data.famille || !data.impact) return App.toast('Panne, famille et impact sont obligatoires.', 'error');
+    if (!data.nom || !data.impact) return App.toast('Panne et impact sont obligatoires.', 'error');
     button.disabled = true;
     try {
       var created = await App.api('createPanne', { panne: data });

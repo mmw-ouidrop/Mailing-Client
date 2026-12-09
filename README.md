@@ -127,3 +127,9 @@ Remplacer `<org>` et `<repo>` par les vôtres.
 - **Icône des bornes** (en haut à droite du bandeau) : station bloquée = deux rouges ; côté bloqué = côté concerné rouge, l'autre vert ; Email 2 « rétabli » = deux vertes ; masquée pour température, mail personnalisé ou si le côté n'est pas renseigné.
 - **`assets/`** : PNG utilisés dans le mail (logo blanc, 4 combinaisons de bornes). À publier avec le site : les clients mail ne supportent pas le SVG et chargent ces images via l'URL publique GitHub Pages. Sans publication (ouverture en local), les images n'apparaissent pas chez les destinataires.
 - Mobile : bandeau et carte s'adaptent (colonnes empilées sous 600 px).
+
+## Suivi des envois, sections repliables, colonne « Panne »
+
+- **Onglet « Suivi des envois »** (`suivi.js`, route `fetchSentTickets`) : tickets modifiés sur la plage choisie (jour, semaine, mois, personnalisée, avec flèches précédent/suivant) dont au moins un mail a un statut. Filtres : personne, site, recherche, « mails manquants uniquement ». Règles : Email 1 envoyé => Email 2 et Email 3 obligatoires ; Email 2 envoyé => Email 3 obligatoire ; statut « Erreur » signalé. La date utilisée est la **dernière modification du ticket** (Make écrit « Envoyé » dans Notion) ; une colonne date « Envoyé le » serait plus précise.
+- **Sections de gauche repliables** (`collapse.js`) : bouton chevron sur chaque carte, état mémorisé dans le navigateur.
+- **Panne** : la colonne titre « Panne » est le nom de la panne. La « famille » est désormais **optionnelle** (colonne `Famille` ou `Catégorie`, à créer si souhaité) ; sans elle, le filtre par famille est masqué.

@@ -5,5 +5,7 @@ window.OUIDROP_CONFIG = {
   // Facultatif : URL publique (https) du logo de la signature. À défaut, celui de votre signature Gmail actuelle.
   signatureLogo: '',
   // Facultatif : URL (https) du dossier des images du mail (logo, bornes). Par défaut : dossier assets/ de ce site GitHub Pages.
-  assetBase: ''
+  assetBase: '',
+  // Facultatif : URL https du bandeau de pied de signature (635x99). Par défaut : bandeau bleu avec le logo.
+  signatureBanner: ''
 };
