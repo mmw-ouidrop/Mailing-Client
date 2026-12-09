@@ -378,10 +378,6 @@
     var logo = cfg.signatureLogo || assetUrl('logo-o.png');
     var title = 'font-family:\'Saira Condensed\',Arial,sans-serif;font-weight:bold;text-transform:uppercase;';
     var inter = 'font-family:\'Inter\',Arial,sans-serif;';
-    var banner = cfg.signatureBanner
-      ? '<img src="' + esc(cfg.signatureBanner) + '" alt="OUIDROP" width="635" style="display:block;width:100%;max-width:635px;height:auto;border:0;">'
-      : '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="' + navy + '" style="max-width:635px;background-color:' + navy + ';border-radius:4px;"><tr>' +
-        '<td align="center" style="padding:14px 0;"><img src="' + esc(assetUrl('logo-o-white.png')) + '" alt="OUIDROP" width="22" height="42" style="display:block;border:0;"></td></tr></table>';
     var card =
       '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' +
       '<td width="38" valign="middle" style="width:38px;vertical-align:middle;"><img src="' + esc(logo) + '" alt="OUIDROP" width="38" height="70" style="display:block;width:38px;height:auto;border:0;"></td>' +
@@ -390,14 +386,19 @@
         '<td height="77" style="height:77px;font-size:0;line-height:0;border-left:2px solid ' + navy + ';">&nbsp;</td></tr></table></td>' +
       '<td width="20" style="width:20px;font-size:0;line-height:0;">&nbsp;</td>' +
       '<td valign="middle" style="vertical-align:middle;text-align:left;"><p style="font-size:14px;mso-line-height-rule:exactly;color:' + navy + ';line-height:21px;margin:0;padding:0;">' +
-        '<span style="font-size:18px;' + title + '">' + esc(name) + '</span><br>' +
+        '<span style="font-size:14px;' + title + '">' + esc(name) + '</span><br>' +
         '<span style="font-size:12px;' + title + '">Support technique</span><br>' +
         '<span style="font-size:15px;line-height:23px;' + inter + '">(+33) 9 70 70 22 23 &bull; <a href="mailto:maintenance@ouidrop.fr" style="color:' + navy + ';text-decoration:none;">maintenance@ouidrop.fr</a></span><br>' +
         '<span style="font-size:16px;line-height:24px;' + inter + '"><a href="https://ouidrop.fr" style="color:' + navy + ';text-decoration:none;">ouidrop.fr</a></span>' +
       '</p></td></tr></table>';
     return p('Nous restons disponibles et joignables au ' + PHONE + '.') +
       p('Cordialement,', 'margin-bottom:12px;') + card +
-      '<div style="height:20px;line-height:20px;font-size:0;">&nbsp;</div>' + banner;
+      '';
+  }
+
+  /** Bandeau pleine largeur en bas du mail (config.signatureBanner, sinon assets/banniere-bas.png). */
+  function footerBanner() {
+    return (window.OUIDROP_CONFIG || {}).signatureBanner || assetUrl('banniere-bas.png');
   }
 
   function wrap(subject, color, banner, body, cardHtml, borneInfo) {
@@ -426,7 +427,9 @@
       chip + '</tr></table></td></tr>' +
       (cardHtml ? '<tr><td id="od-card" class="od-pad" style="padding:24px 32px 0;' + TEXT + '">' + cardHtml + '</td></tr>' : '') +
       '<tr><td id="od-body" class="od-pad" style="padding:' + (cardHtml ? '4px' : '24px') + ' 32px 4px;' + TEXT + '">' + body + '</td></tr>' +
-      '<tr><td id="od-signature" class="od-pad" style="padding:0 32px 28px;' + TEXT + '">' + signature() + '</td></tr>' +
+      '<tr><td id="od-signature" class="od-pad" style="padding:0 32px 20px;' + TEXT + '">' + signature() + '</td></tr>' +
+      '<tr><td id="od-footer" style="padding:0;font-size:0;line-height:0;border-radius:0 0 6px 6px;"><img src="' + esc(footerBanner()) +
+      '" alt="OUIDROP" width="600" style="display:block;width:100%;max-width:100%;height:auto;border:0;"></td></tr>' +
       '</table></td></tr></table></body></html>';
   }
 
