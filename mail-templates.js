@@ -7,6 +7,7 @@
  * VARIABLES utilisables dans les textes, avec {nom} :
  *   {site} {id} {idPart} {cote} {heure} {duree} {dureeOk} {dureeLabel}
  *   {zone} {zoneName} {zoneDu} {zoneNoun} {zoneBadge} {seuils}
+ *   Email 3 (diagnostic) : {panneTitre} {panneDesc} {impactService} {intervention}
  * MISE EN FORME : **gras**, \n = retour à la ligne.
  *
  * PARAGRAPHE (dans "text") :
@@ -108,12 +109,30 @@ window.OUIDROP_TEMPLATES = {
       ]
     },
 
+    /* Email 3 : diagnostic / suivi d'incident (mise en page spéciale : titre + frise + encadré). */
+    'diagnostic': {
+      layout: 'diagnostic',
+      status: 'Suivi d’incident', color: 'info',
+      subject: 'Suivi d’incident sur le {site} | ID : {id}',
+      text: [
+        'Bonjour,',
+        'Voici le bilan de l’incident survenu sur votre site.'
+      ],
+      timeline: { start: 'Début de l’incident', end: 'Reprise du service', duration: 'd’interruption' },
+      /* Encadré : une section par ligne. icon = fichier assets/ic-<icon>.png ; when = variable à renseigner. */
+      sections: [
+        { icon: 'wrench', label: 'Explication panne', title: '{panneTitre}', text: '{panneDesc}' },
+        { icon: 'gauge', label: 'Impact sur le service', text: '{impactService}', bold: true },
+        { icon: 'package', label: 'Commandes impactées', clients: { empty: 'Aucune commande impactée.' } },
+        { icon: 'hard-hat', label: 'Intervention sur place', text: '{intervention}', when: 'intervention' }
+      ]
+    },
+
     'suivi': {
       status: 'Suivi d’incident', color: 'info',
-      subject: 'Incident sur le {site} - Suivi{idPart}',
+      subject: 'Suivi d’incident sur le {site}{idPart}',
       card: [
-        { label: 'Site', value: '{site}' }, { label: 'Ticket', value: '{id}', when: 'id' },
-        { label: 'Reprise communiquée', value: '{heure}', when: 'heure' }
+        { label: 'Site', value: '{site}' }, { label: 'Ticket', value: '{id}', when: 'id' }
       ],
       clients: { label: 'Commandes impactées' },
       text: [

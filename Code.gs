@@ -25,7 +25,14 @@ var TICKET_FIELDS = {
   cote: ['Côté'],
   heureReprise: ['Heure de reprise prévue'],
   duree: ['Temps ralentissement/interruption'],
-  clientsImpactes: ['Clients impactés']
+  clientsImpactes: ['Clients impactés'],
+  date: ['Date'],                                                   // date de l'incident (type date)
+  heurePrise: ['Heure de prise en charge'],                        // heure de début (texte)
+  dureeCalc: ['Durée interruption', "Durée d'interruption", 'Durée totale'] // formule (lecture seule)
+};
+var TICKET_READONLY = {
+  panne: ['Panne'],                                                // relation vers la BDD Pannes
+  envois: ["Historique envois", 'Envois', "Dates d'envoi"]         // texte écrit par Make
 };
 var CONTACT_FIELDS = {
   email: ['Email', 'E-mail'],
@@ -48,7 +55,13 @@ var PANNE_FIELDS = {
   objet2: ['Objet Email 2'],
   corps2: ['Corps Email 2', 'Modèle Corps Email 2'],
   consignes: ['Actions', 'Consignes / Actions internes'],
-  sites: ['Sites concernés']
+  sites: ['Sites concernés'],
+  titreClient: ['Titre client', 'Titre mail client'],
+  descInterne: ['Description interne', 'Description'],
+  descClient: ['Description client'],
+  impactClient: ['Impact service client', 'Impact service (texte client)', 'Impact client'],
+  codes: ['Codes erreur Dropper', 'Codes erreur'],
+  actif: ['Actif']
 };
 
 /* ===================== POINTS D'ENTRÉE ===================== */
@@ -415,7 +428,7 @@ function mapPanne_(page) {
     var p = findProp_(page.properties, PANNE_FIELDS[k]);
     if (p && p.type === 'title') p = null; // la colonne titre est déjà le nom de la panne
     var v = readValue_(p);
-    o[k] = k === 'sites' ? toArray_(v) : [].concat(v || []).join(', ');
+    o[k] = k === 'sites' ? toArray_(v) : k === 'actif' ? (p ? v === true : true) : [].concat(v || []).join(', ');
   });
   return o;
 }
@@ -444,6 +457,11 @@ function mapTicket_(page) {
     heureReprise: text('heureReprise'),
     duree: text('duree'),
     clientsImpactes: text('clientsImpactes'),
+    date: text('date'),
+    heurePrise: text('heurePrise'),
+    dureeCalc: text('dureeCalc'),
+    panneIds: toArray_(readValue_(findProp_(page.properties, TICKET_READONLY.panne))),
+    envois: toArray_(readValue_(findProp_(page.properties, TICKET_READONLY.envois))).join('\n'),
     statuses: statuses
   };
 }
@@ -495,6 +513,7 @@ function readValue_(p) {
     case 'relation': return v.map(function (r) { return r.id; });
     case 'unique_id': return v && v.number !== null ? (v.prefix ? v.prefix + '-' : '') + v.number : '';
     case 'formula': return v ? v[v.type] : null;
+    case 'date': return v ? v.start || '' : '';
     case 'people': return v.map(function (u) { return u.name || ''; });
     case 'rollup':
       if (!v) return null;
@@ -555,6 +574,7 @@ function encode_(type, value) {
     case 'email': return { email: text || null };
     case 'phone_number': return { phone_number: text || null };
     case 'url': return { url: text || null };
+    case 'date': return { date: text ? { start: text } : null };
     default: throw httpError_(400, 'Type Notion non modifiable : ' + type);
   }
 }

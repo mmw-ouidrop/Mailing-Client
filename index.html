@@ -124,6 +124,13 @@
           <div id="slot-alert"></div>
         </div>
 
+        <div class="card" id="m3-panel" hidden>
+          <h2><svg class="ic"><use href="#i-pen-line"/></svg> Personnalisation du Mail 3</h2>
+          <p class="muted fine">Saisie propre à ce mail, non enregistrée dans Notion. <span id="m3-chrono"></span></p>
+          <label>Intervention sur place (facultatif) <textarea id="m3-inter" rows="3" placeholder="Ex : Un technicien est intervenu à 12h10, le bras a été recalé et les tests sont conformes."></textarea></label>
+          <label>Description personnalisée (remplace la description client de la panne) <textarea id="m3-desc" rows="3"></textarea></label>
+        </div>
+
         <div class="card" id="fault-card">
           <h2><svg class="ic"><use href="#i-wrench"/></svg> Informations panne</h2>
           <div id="fault-info"></div>
@@ -156,7 +163,11 @@
           </div>
           <fieldset><legend>Côté</legend><div id="f-cote" class="pills"></div></fieldset>
           <div class="grid-2">
-            <label>Heure de reprise prévue <input type="text" id="f-heure" placeholder="14h30"></label>
+            <label>Date de l'incident <input type="date" id="f-date"></label>
+            <label>Heure de prise en charge <input type="text" id="f-prise" placeholder="09h12"></label>
+          </div>
+          <div class="grid-2">
+            <label>Heure de reprise prévue <input type="text" id="f-heure" placeholder="14h30 ou 12/12 14h30"></label>
             <label>Temps ralentissement/interruption <select id="f-duree"></select></label>
           </div>
           <label>Clients impactés <textarea id="f-clients" rows="2"></textarea></label>
@@ -326,7 +337,9 @@
 <dialog id="dlg-panne">
   <form id="panne-form">
     <h2>Nouvelle panne</h2>
-    <label>Panne <input type="text" name="nom" required></label>
+    <label>Panne (titre interne) <input type="text" name="nom" required></label>
+    <label>Titre client (mail) <input type="text" name="titreClient"></label>
+    <label>Description client (mail) <textarea name="descClient" rows="2"></textarea></label>
     <div class="grid-2">
       <label id="lbl-famille">Famille (existante ou nouvelle) <input type="text" name="famille" list="dl-familles"></label>
       <label>Impact par défaut <select name="impact" required></select></label>

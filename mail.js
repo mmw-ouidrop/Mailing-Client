@@ -10,7 +10,7 @@
   var CUSTOM = 'Personnalisé';
   var SLOTS = ['Email 1', 'Email 2', 'Email 3', CUSTOM];
   var IMPACTS = ['Station bloquée', 'Côté bloqué', 'Température Fresh', 'Température Freeze'];
-  var FIELD_KEYS = ['site', 'stationBloquee', 'coteBloque', 'cote', 'heureReprise', 'duree', 'clientsImpactes'];
+  var FIELD_KEYS = ['site', 'stationBloquee', 'coteBloque', 'cote', 'date', 'heurePrise', 'heureReprise', 'duree', 'clientsImpactes'];
   var EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 
   var draft = null;     // saisie en cours pour le ticket affiché
@@ -34,8 +34,16 @@
   function isCustom() { return !!draft && draft.slot === CUSTOM; }
   function editMode() { return editing || isCustom(); }
 
+  /** Heure de début : champ texte, sinon l'heure portée par la date Notion (date + heure). */
+  function startTime(t) {
+    if (t.heurePrise) return t.heurePrise;
+    var m = /T(\d{2}):(\d{2})/.exec(t.date || '');
+    return m ? m[1] + 'h' + m[2] : '';
+  }
+
   function fieldsFromTicket(t) {
     return {
+      date: String(t.date || '').slice(0, 10), heurePrise: startTime(t),
       site: t.siteId || '', stationBloquee: t.stationBloquee || '', coteBloque: t.coteBloque || '',
       cote: (t.cote || []).slice(), heureReprise: t.heureReprise || '', duree: t.duree || '',
       clientsImpactes: t.clientsImpactes || ''
@@ -165,7 +173,8 @@
       cote: f.cote.join(' et '),
       heure: f.heureReprise.trim(),
       duree: f.duree.trim(),
-      clients: f.clientsImpactes.trim()
+      clients: f.clientsImpactes.trim(),
+      date: f.date, heurePrise: f.heurePrise.trim(), dureeCalc: (state.ticket && state.ticket.dureeCalc) || ''
     };
   }
 
@@ -208,26 +217,41 @@
     }).join('');
   }
 
-  /** Sépare le champ « Clients impactés » : numéros (chiffres seuls) et texte libre.
-   *  Une ligne composée uniquement de numéros (séparés par virgule, point-virgule ou espace) donne des pastilles ;
-   *  toute autre ligne est conservée telle quelle comme texte. */
+  /** Sépare le champ « Clients impactés » : numéros de commande (chiffres), avec ou sans précision, et texte libre.
+   *  « 10426738 - retrait impossible » -> commande + précision ; « 1042, 1043 » -> pastilles ; autre ligne -> texte. */
   function parseClients(raw) {
     var orders = [], notes = [];
+    var add = function (n, note) {
+      var known = orders.filter(function (o) { return o.n === n; })[0];
+      if (known) { if (note && !known.note) known.note = note; } else orders.push({ n: n, note: note || '' });
+    };
     String(raw || '').replace(/\r/g, '').split('\n').forEach(function (line) {
       line = line.trim();
       if (!line) return;
-      if (/^\d+([\s,;]+\d+)*[\s,;]*$/.test(line)) {
-        line.split(/[\s,;]+/).filter(Boolean).forEach(function (n) { if (orders.indexOf(n) === -1) orders.push(n); });
-      } else notes.push(line);
+      var m = /^(\d{4,}(?:[\s,;]+\d{4,})*)[\s,;]*(.*)$/.exec(line);
+      if (!m) { notes.push(line); return; }
+      var nums = m[1].split(/[\s,;]+/).filter(Boolean);
+      var rest = m[2].replace(/^[-–—:|]\s*/, '').trim();
+      if (/^\(.*\)$/.test(rest)) rest = rest.slice(1, -1).trim();
+      if (nums.length === 1) add(nums[0], rest);
+      else { nums.forEach(function (n) { add(n, ''); }); if (rest) notes.push(rest); }
     });
     return { orders: orders, notes: notes };
   }
 
-  function chips(orders) {
-    return orders.map(function (n) {
-      return '<span style="display:inline-block;background-color:#ffffff;border:1px solid #c3cde6;border-radius:12px;padding:3px 10px;margin:0 6px 6px 0;white-space:nowrap;' +
-        FONT + 'font-size:13px;font-weight:bold;letter-spacing:.2px;color:' + NAVY + ';">' + esc(n) + '</span>';
-    }).join('');
+  function chip(n) {
+    return '<span style="display:inline-block;background-color:#ffffff;border:1px solid #c3cde6;border-radius:12px;padding:3px 10px;margin:0 6px 6px 0;white-space:nowrap;' +
+      FONT + 'font-size:13px;font-weight:bold;letter-spacing:.2px;color:' + NAVY + ';">' + esc(n) + '</span>';
+  }
+
+  /** Pastilles pour les commandes sans précision, lignes « pastille + précision » pour les autres. */
+  function orderList(orders) {
+    var plain = orders.filter(function (o) { return !o.note; }), noted = orders.filter(function (o) { return o.note; });
+    return (plain.length ? '<div>' + plain.map(function (o) { return chip(o.n); }).join('') + '</div>' : '') +
+      (noted.length ? '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">' + noted.map(function (o) {
+        return '<tr><td width="1" valign="top" style="width:1px;padding:0 10px 6px 0;white-space:nowrap;">' + chip(o.n) + '</td>' +
+          '<td valign="top" style="padding:2px 0 6px;' + FONT + 'font-size:13px;line-height:1.45;color:#20294E;word-break:break-word;">' + esc(o.note) + '</td></tr>';
+      }).join('') + '</table>' : '');
   }
 
   function renderClients(def, raw, accent) {
@@ -240,7 +264,7 @@
     } else {
       inner = '<div style="' + FONT + 'font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:' + LABEL + ';font-weight:bold;padding-bottom:6px;">' +
         esc(def.label || 'Clients impactés') + (c.orders.length ? ' (' + c.orders.length + ')' : '') + '</div>' +
-        (c.orders.length ? '<div>' + chips(c.orders) + '</div>' : '') +
+        (c.orders.length ? orderList(c.orders) : '') +
         c.notes.map(function (n) {
           return '<div style="' + FONT + 'font-size:13px;line-height:1.5;color:#20294E;padding-top:2px;word-break:break-word;">' + esc(n) + '</div>';
         }).join('') +
@@ -270,7 +294,7 @@
 
   /** Icône bornes (gauche, droite) : null = non affichée. */
   function bornes(key) {
-    if (draft.slot === CUSTOM || key === 'suivi') return null;
+    if (draft.slot === CUSTOM || key === 'suivi' || key === 'diagnostic') return null;
     var f = draft.fields, side = norm(f.cote.join(' '));
     var L = BORNE_OK, R = BORNE_OK, text;
     if (key === 'email2-retabli') text = 'Bornes gauche et droite opérationnelles';
@@ -290,7 +314,7 @@
     if (zone) return 'temp-' + (slot === 'Email 1' ? '1' : slot === 'Email 2' ? '2' : '3');
     if (slot === 'Email 1') return side ? 'email1-ralenti' : 'email1-interrompu';
     if (slot === 'Email 2') return draft.variant === 'ralenti' ? 'email2-ralenti' : 'email2-retabli';
-    return 'suivi';
+    return 'diagnostic';
   }
 
   function templateVars(v) {
@@ -315,12 +339,164 @@
     return vars;
   }
 
+  /* ---- Email 3 : suivi / diagnostic d'incident ---- */
+
+  var DAYS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+
+  function parseTime(str) {
+    var m = /(\d{1,2})\s*(?:h|:)\s*(\d{2})?/i.exec(str || '');
+    if (!m) return null;
+    var h = +m[1], mi = m[2] ? +m[2] : 0;
+    return h > 23 || mi > 59 ? null : { h: h, m: mi };
+  }
+
+  function parseDay(str, ref) {
+    var m = /(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{2,4}))?/.exec(str || '');
+    if (!m) return null;
+    var y = m[3] ? +m[3] : ref.getFullYear();
+    if (y < 100) y += 2000;
+    var d = new Date(y, +m[2] - 1, +m[1]);
+    return d.getMonth() === +m[2] - 1 ? d : null;
+  }
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function dm(d) { return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1); }
+  function hm(d) { return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+  function dayStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+
+  function formatDuration(min) {
+    var d = Math.floor(min / 1440), h = Math.floor((min % 1440) / 60), m = min % 60;
+    if (d) return d + ' j' + (h ? ' ' + h + ' h' : '');
+    if (h) return h + ' h' + (m ? ' ' + pad2(m) + ' min' : '');
+    return m + ' min';
+  }
+
+  /** Début = Date + Heure de prise en charge ; reprise = « Heure de reprise prévue » (heure, ou date + heure si l'incident dépasse la journée). */
+  function chrono(v) {
+    var out = { start: null, end: null, minutes: 0, multi: false };
+    var d0 = /^(\d{4})-(\d{2})-(\d{2})/.exec(v.date || ''), t0 = parseTime(v.heurePrise);
+    if (d0 && t0) out.start = new Date(+d0[1], +d0[2] - 1, +d0[3], t0.h, t0.m);
+    var t1 = parseTime(v.heure);
+    if (out.start && t1) {
+      var d1 = parseDay(v.heure, out.start);
+      var end = d1 || dayStart(out.start);
+      end = new Date(end.getFullYear(), end.getMonth(), end.getDate(), t1.h, t1.m);
+      if (!d1 && end <= out.start) end = new Date(end.getTime() + 86400000);
+      if (end > out.start) {
+        out.end = end;
+        out.minutes = Math.round((end - out.start) / 60000);
+        out.multi = dayStart(end).getTime() !== dayStart(out.start).getTime();
+      }
+    }
+    return out;
+  }
+
+  var BAR = 'height:10px;font-size:0;line-height:0;';
+  function seg(pct, color, radius) {
+    return pct > 0 ? '<td width="' + pct.toFixed(1) + '%" bgcolor="' + color + '" style="' + BAR + 'background-color:' + color + ';' + (radius || '') + '">&nbsp;</td>' : '';
+  }
+
+  /** Frise : barre grise (service normal), rouge (indisponible), verte (rétabli) ; une cellule par jour si l'incident dure plusieurs jours. */
+  function timeline(c, labels) {
+    var GREY = '#d5dcec', RED = '#EC7C7C', GREEN = '#27AE60';
+    var bar, days = '';
+    if (!c.end) {
+      bar = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' + seg(30, GREY, 'border-radius:5px 0 0 5px;') +
+        seg(70, RED, 'border-radius:0 5px 5px 0;') + '</tr></table>';
+    } else if (!c.multi) {
+      var pad = Math.max(20, c.minutes * 0.25), total = c.minutes + 2 * pad;
+      bar = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' + seg(pad / total * 100, GREY, 'border-radius:5px 0 0 5px;') +
+        seg(c.minutes / total * 100, RED) + seg(pad / total * 100, GREEN, 'border-radius:0 5px 5px 0;') + '</tr></table>';
+    } else {
+      var n = Math.round((dayStart(c.end) - dayStart(c.start)) / 86400000) + 1, cells = '';
+      if (n <= 8) {
+        for (var i = 0; i < n; i++) {
+          var day = new Date(c.start.getFullYear(), c.start.getMonth(), c.start.getDate() + i);
+          var from = i === 0 ? (c.start.getHours() * 60 + c.start.getMinutes()) / 1440 * 100 : 0;
+          var to = i === n - 1 ? (c.end.getHours() * 60 + c.end.getMinutes()) / 1440 * 100 : 100;
+          var inner = seg(from, GREY) + seg(to - from, RED) + seg(100 - to, GREEN);
+          cells += '<td width="' + (100 / n).toFixed(2) + '%" valign="top" style="padding:0 1px;">' +
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-radius:3px;overflow:hidden;"><tr>' + inner + '</tr></table>' +
+            '<div style="' + FONT + 'font-size:11px;color:' + LABEL + ';text-align:center;padding-top:4px;">' + DAYS[day.getDay()] + ' ' + dm(day) + '</div></td>';
+        }
+        bar = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' + cells + '</tr></table>';
+      } else {
+        bar = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' + seg(10, GREY, 'border-radius:5px 0 0 5px;') + seg(80, RED) + seg(10, GREEN, 'border-radius:0 5px 5px 0;') + '</tr></table>';
+      }
+    }
+    var when = function (d) { return d ? '<strong>' + dm(d) + ' · ' + hm(d) + '</strong>' : '<strong>—</strong>'; };
+    var small = function (t, color) { return '<br><span style="font-size:12px;color:' + (color || LABEL) + ';">' + esc(t) + '</span>'; };
+    var dur = c.end ? formatDuration(c.minutes) : '';
+    return '<div style="padding:14px 0 6px;">' + bar + '</div>' +
+      '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' +
+      '<td align="left" valign="top" style="' + FONT + 'font-size:13px;color:' + NAVY + ';">' + when(c.start) + small(labels.start) + '</td>' +
+      '<td align="center" valign="top" style="' + FONT + 'font-size:13px;color:#B03A3A;">' +
+        (dur ? '<strong style="font-size:15px;">' + esc(dur) + '</strong>' + small(labels.duration, '#B03A3A') : '') + '</td>' +
+      '<td align="right" valign="top" style="' + FONT + 'font-size:13px;color:#1b7a43;">' + when(c.end) + small(labels.end, '#1b7a43') + '</td></tr></table>';
+  }
+
+  function sectionLabel(sec) {
+    return '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>' +
+      (sec.icon ? '<td valign="middle" style="padding:0 7px 0 0;"><img src="' + esc(assetUrl('ic-' + sec.icon + '.png')) + '" width="16" height="16" alt="" style="display:block;border:0;"></td>' : '') +
+      '<td valign="middle" style="' + FONT + 'font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:' + LABEL + ';font-weight:bold;">' + esc(sec.label) + '</td></tr></table>';
+  }
+
+  /** Encadré de synthèse du diagnostic : une ligne par section du modèle. */
+  function diagnosticCard(def, vars, rawClients) {
+    var rows = def.sections.filter(function (sec) { return !sec.when || vars.raw[sec.when]; }).map(function (sec, i) {
+      var body = '';
+      if (sec.clients) {
+        var c = parseClients(rawClients);
+        body = c.orders.length || c.notes.length
+          ? (c.orders.length ? orderList(c.orders) : '') + c.notes.map(function (n) {
+              return '<div style="' + FONT + 'font-size:13px;line-height:1.5;color:#20294E;word-break:break-word;">' + esc(n) + '</div>'; }).join('')
+          : '<div style="' + FONT + 'font-size:14px;color:' + LABEL + ';">' + esc(sec.clients.empty || 'Aucune commande impactée.') + '</div>';
+        sec = Object.assign({}, sec, { label: sec.label + (c.orders.length ? ' (' + c.orders.length + ')' : '') });
+      } else {
+        if (sec.title) { var t = fill(sec.title, vars); if (textOf(t).trim()) body += '<div style="' + FONT + 'font-size:16px;font-weight:bold;color:' + NAVY + ';line-height:1.35;">' + t + '</div>'; }
+        if (sec.text) { var x = fill(sec.text, vars); if (textOf(x).trim()) body += '<div style="' + FONT + 'font-size:14px;line-height:1.5;color:#20294E;' + (sec.bold ? 'font-weight:bold;' : 'padding-top:3px;') + '">' + x + '</div>'; }
+      }
+      if (!body) return '';
+      return '<tr><td style="padding:12px 16px;' + ';' + 'border-top:1px solid #cdd6ec;">' +
+        sectionLabel(sec) + '<div style="padding-top:6px;">' + body + '</div></td></tr>';
+    });
+    return '<table role="presentation" class="od-summary" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="' + LIGHT +
+      '" style="background-color:' + LIGHT + ';border-radius:6px;margin:0 0 20px;">' + rows.join('').replace('border-top:1px solid #cdd6ec;', '') + '</table>';
+  }
+
+  function diagnostic(def, vars, v, notes) {
+    var m3 = draft.m3, pn = panne();
+    var f = draft.fields, cote = v.cote || '';
+    var derived = f.stationBloquee === 'OUI' ? 'Station indisponible pendant toute la durée de l’incident.'
+      : f.coteBloque === 'OUI' ? 'Borne de ' + (cote || '[Côté]') + ' indisponible, l’autre côté de la borne est resté utilisable.' : '';
+    var titre = pn ? (pn.titreClient || pn.name) : '[Panne à sélectionner]';
+    if (pn && !pn.titreClient) notes.warn.push('Panne « ' + pn.name + ' » : pas de titre client dans la base Pannes (le titre interne est utilisé).');
+    if (pn && !pn.descClient && !m3.desc.trim()) notes.warn.push('Panne « ' + pn.name + ' » : pas de description client dans la base Pannes.');
+    var more = {
+      panneTitre: esc(titre), panneDesc: esc(m3.desc.trim() || (pn && pn.descClient) || ''),
+      impactService: esc((pn && pn.impactClient) || derived), intervention: esc(m3.intervention.trim())
+    };
+    Object.keys(more).forEach(function (k) { vars[k] = more[k]; });
+    vars.raw.intervention = m3.intervention.trim();
+    var c = chrono(v);
+    var head = '<div style="' + FONT + 'font-size:22px;font-weight:bold;color:' + NAVY + ';line-height:1.25;">' + vars.site + '</div>' +
+      '<div style="' + FONT + 'font-size:13px;color:' + LABEL + ';padding-top:2px;">' + (v.id ? 'Ticket ' + esc(v.id) : '') +
+      (c.start ? (v.id ? ' · ' : '') + 'Incident du ' + dm(c.start) : '') + '</div>' + timeline(c, def.timeline);
+    return { head: head, chrono: c };
+  }
+
   /** Cas courant -> { subject, banner, color, body, cardHtml, bornes }. Données : mail-templates.js. */
   function standard(v) {
     var key = caseKey(), t = templates(), def = t.cases[key];
     var vars = templateVars(v);
     var color = t.colors[def.color] || NAVY;
     var subject = textOf(fill(def.subject, vars));
+    if (def.layout === 'diagnostic') {
+      var notes = { warn: [] }, d = diagnostic(def, vars, v, notes);
+      subject = textOf(fill(def.subject, vars));
+      return { key: key, color: color, banner: def.status, subject: subject, body: renderParagraphs(def.text, vars),
+        headHtml: d.head, cardHtml: diagnosticCard(def, vars, v.clients), cardAfter: true, bornes: null, warn: notes.warn };
+    }
     return {
       key: key, color: color, banner: def.status,
       subject: subject,
@@ -401,8 +577,8 @@
     return (window.OUIDROP_CONFIG || {}).signatureBanner || assetUrl('banniere-bas.png');
   }
 
-  function wrap(subject, color, banner, body, cardHtml, borneInfo) {
-    var chip = borneInfo
+  function wrap(subject, color, banner, body, cardHtml, borneInfo, headHtml, cardAfter) {
+    var borneChip = borneInfo
       ? '<td class="od-bornes" align="right" valign="middle" style="padding-left:12px;white-space:nowrap;">' +
         '<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="right"><tr><td bgcolor="#ffffff" style="background-color:#ffffff;border-radius:8px;padding:6px 8px;">' +
         '<img class="od-borne-img" src="' + esc(assetUrl(borneInfo.file)) + '" height="44" alt="' + esc(borneInfo.text) + '" title="' + esc(borneInfo.text) +
@@ -424,9 +600,11 @@
       '<td class="od-logo" width="34" valign="middle" style="width:34px;"><img class="od-logo-img" src="' + esc(assetUrl('logo-o-white.png')) +
       '" width="20" height="38" alt="OUIDROP" style="display:block;border:0;"></td>' +
       '<td class="od-title" valign="middle" style="' + FONT + 'font-size:18px;font-weight:bold;text-transform:uppercase;letter-spacing:.03em;color:#ffffff;text-align:left;">' + esc(banner) + '</td>' +
-      chip + '</tr></table></td></tr>' +
-      (cardHtml ? '<tr><td id="od-card" class="od-pad" style="padding:24px 32px 0;' + TEXT + '">' + cardHtml + '</td></tr>' : '') +
-      '<tr><td id="od-body" class="od-pad" style="padding:' + (cardHtml ? '4px' : '24px') + ' 32px 4px;' + TEXT + '">' + body + '</td></tr>' +
+      borneChip + '</tr></table></td></tr>' +
+      (headHtml ? '<tr><td id="od-head" class="od-pad" style="padding:24px 32px 0;' + TEXT + '">' + headHtml + '</td></tr>' : '') +
+      (cardHtml && !cardAfter ? '<tr><td id="od-card" class="od-pad" style="padding:24px 32px 0;' + TEXT + '">' + cardHtml + '</td></tr>' : '') +
+      '<tr><td id="od-body" class="od-pad" style="padding:' + (cardHtml && !cardAfter ? '4px' : headHtml ? '20px' : '24px') + ' 32px ' + (cardAfter ? '12px' : '4px') + ';' + TEXT + '">' + body + '</td></tr>' +
+      (cardHtml && cardAfter ? '<tr><td id="od-card" class="od-pad" style="padding:0 32px;' + TEXT + '">' + cardHtml + '</td></tr>' : '') +
       '<tr><td id="od-signature" class="od-pad" style="padding:0 32px 20px;' + TEXT + '">' + signature() + '</td></tr>' +
       '<tr><td id="od-footer" style="padding:0;font-size:0;line-height:0;border-radius:0 0 6px 6px;"><img src="' + esc(footerBanner()) +
       '" alt="OUIDROP" width="600" style="display:block;width:100%;max-width:100%;height:auto;border:0;"></td></tr>' +
@@ -436,7 +614,7 @@
   /** E-mail complet à partir de la saisie (retouches comprises). */
   function buildEmail() {
     var v = values();
-    var notes = { unknown: [], hidden: [], custom: false };
+    var notes = { unknown: [], hidden: [], custom: false, warn: [] };
     var r;
     if (isCustom()) {
       r = { color: draft.banner.color, banner: draft.banner.text || 'Information', subject: '', body: p('Bonjour,') + p('<br>') };
@@ -453,9 +631,10 @@
         }
       }
     }
+    if (r.warn) notes.warn = notes.warn.concat(r.warn);
     var subject = draft.subject !== null ? draft.subject : r.subject;
     var body = draft.body !== null ? draft.body : r.body;
-    return { subject: subject, html: wrap(subject, r.color, r.banner, body, r.cardHtml, r.bornes), notes: notes };
+    return { subject: subject, html: wrap(subject, r.color, r.banner, body, r.cardHtml, r.bornes, r.headHtml, r.cardAfter), notes: notes };
   }
 
   /* ===================== APERÇU ET RETOUCHE ===================== */
@@ -557,6 +736,8 @@
       return '<button type="button" class="pill" data-side="' + esc(s) + '" aria-pressed="' + (f.cote.indexOf(s) !== -1) + '">' + esc(s) + '</button>';
     }).join('');
 
+    if (document.activeElement !== $('#f-date')) $('#f-date').value = f.date;
+    if (document.activeElement !== $('#f-prise')) $('#f-prise').value = f.heurePrise;
     if (document.activeElement !== $('#f-heure')) $('#f-heure').value = f.heureReprise;
     if (document.activeElement !== $('#f-clients')) $('#f-clients').value = f.clientsImpactes;
     fillSelect($('#f-duree'), unique((options.duree || []).concat(f.duree)).map(function (d) {
@@ -602,6 +783,15 @@
     $('#variant-box').hidden = draft.slot !== 'Email 2' || !!tempZone();
     $$('#variant-selector button').forEach(function (b) { b.classList.toggle('active', b.dataset.variant === draft.variant); });
     $('#card-panne').hidden = isCustom();
+    var m3 = draft.slot === 'Email 3' && !tempZone();
+    $('#m3-panel').hidden = !m3;
+    if (m3) {
+      if (document.activeElement !== $('#m3-inter')) $('#m3-inter').value = draft.m3.intervention;
+      if (document.activeElement !== $('#m3-desc')) $('#m3-desc').value = draft.m3.desc;
+      var ch = chrono(values());
+      $('#m3-chrono').textContent = ch.end ? 'Durée calculée : ' + formatDuration(ch.minutes) + (ch.multi ? ' (sur plusieurs jours)' : '') :
+        (state.ticket.dureeCalc ? 'Durée Notion : ' + state.ticket.dureeCalc : 'Durée non calculable : renseignez la date, l’heure de prise en charge et la reprise.');
+    }
     $('#custom-panel').hidden = !isCustom();
     if (isCustom()) {
       if (document.activeElement !== $('#custom-banner')) $('#custom-banner').value = draft.banner.text;
@@ -694,6 +884,12 @@
         errors.push('Station bloquée et Côté bloqué ne peuvent pas avoir la même valeur');
       }
       if (f.coteBloque === 'OUI' && !f.cote.length) errors.push('Côté obligatoire');
+      if (draft.slot === 'Email 3') {
+        var ch = chrono(values());
+        if (!draft.panneId) errors.push('Email 3 : sélectionnez la panne');
+        if (!ch.start) errors.push('Email 3 : date et heure de prise en charge à renseigner');
+        else if (!ch.end) errors.push('Email 3 : heure de reprise à renseigner (JJ/MM HHhMM si l’incident dépasse la journée)');
+      }
       if (draft.slot === 'Email 2' && draft.variant === 'ralenti') {
         if (f.coteBloque !== 'OUI') errors.push('Service ralenti : Côté bloqué doit être OUI');
       } else if (draft.slot === 'Email 2' && !validDuration(f.duree)) {
@@ -724,6 +920,7 @@
       if (mail.notes.hidden.length) warnings.push('Lignes du modèle masquées (valeur vide : ' + unique(mail.notes.hidden).join(', ') + ').');
       if (mail.notes.clientsMissing) warnings.push('Le modèle de cette panne ne mentionne pas les clients impactés.');
     }
+    (mail.notes.warn || []).forEach(function (w) { warnings.push(w); });
     $('#send-warnings').innerHTML = warnings.map(function (w) { return '<div class="alert alert-orange">' + icon('alert') + '<span>' + esc(w) + '</span></div>'; }).join('');
 
     $('#btn-send').disabled = busy || errors.length > 0;
@@ -1009,10 +1206,13 @@
       else draft.fields.cote = state.ticket.coteMultiple ? current.concat(side) : [side];
       renderAll();
     });
-    [['#f-heure', 'heureReprise', 'input'], ['#f-clients', 'clientsImpactes', 'input'], ['#f-duree', 'duree', 'change']]
+    [['#f-date', 'date', 'change'], ['#f-prise', 'heurePrise', 'input'], ['#m3-inter', 'm3.intervention', 'input'], ['#m3-desc', 'm3.desc', 'input'],
+      ['#f-heure', 'heureReprise', 'input'], ['#f-clients', 'clientsImpactes', 'input'], ['#f-duree', 'duree', 'change']]
       .forEach(function (b) {
         $(b[0]).addEventListener(b[2], function (e) {
-          draft.fields[b[1]] = e.target.value;
+          if (b[1].indexOf('m3.') === 0) draft.m3[b[1].slice(3)] = e.target.value;
+          else draft.fields[b[1]] = e.target.value;
+          if (b[0] === '#f-date' || b[0] === '#f-prise' || b[0] === '#f-heure') renderSlot();
           renderPreview();
           renderValidation();
         });
@@ -1101,8 +1301,12 @@
   });
   App.on('ticket:loaded', function (ticket) {
     draft = { slot: 'Email 1', variant: 'retabli', fields: fieldsFromTicket(ticket), panneId: '', testManual: false,
-      subject: null, body: null, transmitted: {}, person: (ticket.personnes || [])[0] || '',
+      m3: { intervention: '', desc: '' }, subject: null, body: null, transmitted: {}, person: (ticket.personnes || [])[0] || '',
       banner: { text: 'Information', color: '#20294E' } };
+    var linked = (ticket.panneIds || []).map(function (id) {
+      return state.ref.pannes.filter(function (p) { return App.sameId(p.id, id); })[0];
+    }).filter(Boolean)[0];
+    if (linked) draft.panneId = linked.id;
     resetManual();
     filter = { search: '', famille: '' };
     $('#panne-search').value = '';

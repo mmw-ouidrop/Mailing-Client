@@ -133,3 +133,19 @@ Remplacer `<org>` et `<repo>` par les vôtres.
 - **Onglet « Suivi des envois »** (`suivi.js`, route `fetchSentTickets`) : tickets modifiés sur la plage choisie (jour, semaine, mois, personnalisée, avec flèches précédent/suivant) dont au moins un mail a un statut. Filtres : personne, site, recherche, « mails manquants uniquement ». Règles : Email 1 envoyé => Email 2 et Email 3 obligatoires ; Email 2 envoyé => Email 3 obligatoire ; statut « Erreur » signalé. La date utilisée est la **dernière modification du ticket** (Make écrit « Envoyé » dans Notion) ; une colonne date « Envoyé le » serait plus précise.
 - **Sections de gauche repliables** (`collapse.js`) : bouton chevron sur chaque carte, état mémorisé dans le navigateur.
 - **Panne** : la colonne titre « Panne » est le nom de la panne. La « famille » est désormais **optionnelle** (colonne `Famille` ou `Catégorie`, à créer si souhaité) ; sans elle, le filtre par famille est masqué.
+
+## Email 3 : suivi d'incident (diagnostic)
+
+Contenu et textes : `mail-templates.js`, cas `diagnostic` (sections de l'encadré, libellés, icônes, objet « Suivi d'incident sur le {site} | ID : {n°} »). Mise en page : `mail.js`.
+
+- **Titre + frise** : Date (type date) + « Heure de prise en charge » (texte) = début ; « Heure de reprise prévue » (texte) = reprise, au format `14h30`, ou `12/12 14h30` si l'incident dépasse la journée. Jour unique : barre gris / rouge / vert avec heures et durée. Plusieurs jours : une cellule par jour (jusqu'à 8 jours), durée en « 2 j 1 h ».
+- **Encadré** : Explication panne (titre client + description client de la panne, ou description personnalisée saisie dans l'interface), Impact sur le service (champ « Impact service client » de la panne, sinon déduit de Station/Côté bloqué), Commandes impactées, Intervention sur place (facultatif, saisi dans l'interface, non enregistré dans Notion).
+- **Commandes impactées** : une ligne `10426738 - précision` (ou `(précision)`) affiche la commande avec son commentaire ; `1042, 1043` ou un numéro par ligne = pastilles ; tout autre texte reste affiché tel quel.
+- **Icônes** : sources SVG dans `assets/icons/`, versions PNG `assets/ic-*.png` utilisées dans le mail (le SVG n'est pas pris en charge par les clients mail).
+
+### BDD Pannes : colonnes lues (noms tolérants à la casse et aux accents)
+`Panne` (titre interne) · `Titre client` · `Description interne` · `Description client` · `Impacts` · `Impact service client` · `Codes erreur Dropper` · `Corps Email 1/2` · `Actions` · `Famille` (facultatif) · `Actif` (case à cocher, facultatif).
+
+### BDD Tickets : colonnes lues
+`Date` (date) · `Heure de prise en charge` (texte) · `Heure de reprise prévue` (texte) · `Durée interruption` (formule, affichée si la durée ne peut être calculée) · `Panne` (relation vers la BDD Pannes : présélectionne la panne) · `Historique envois` (texte rempli par Make, lu et exposé par l'API).
+Make : ajouter au module Notion qui écrit « Envoyé » une mise à jour de `Historique envois` en concaténant l'ancienne valeur et `Email N : JJ/MM/AAAA HH:mm`.
